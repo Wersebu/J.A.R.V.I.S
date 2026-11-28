@@ -107,3 +107,14 @@ Ostatni audyt wykrył pominięcie podmiotów w planie (2 zamiast 4 workerów). D
 Osobna próba dokumentu FAIL ujawniła wybór browser zamiast knowledge. Doprecyzowano własność źródła w polityce semantycznej: dokumenty Knowledge Vault są serwerowe i nie wymagają sesji Windows. Po tej zmianie ponownie wykonano pełne verify, rzeczywisty ingress oraz odczyt dokumentu i długą rozmowę na dokładnym finalnym JAR. Nie zmieniano ani nie uruchamiano Windows UI.
 
 evidence-provenance.json rozróżnia finalny JAR, aktualny kod testu ingress i poprzedni artefakt 19fde... z testów WS/awarii/pamięci (przed samym doprecyzowaniem źródeł). Nie przypisuje starszej próby nowemu plikowi. Pełna końcowa regresja obejmuje wszystkie te niezmienione ścieżki. Historyczne nieudane próby zachowane osobno; statusy PASS mają opisany zakres, a nie gwarancję dowolnej odpowiedzi modelu.
+
+## P0 llama.cpp Production Activation — osobny etap
+
+Pełne verify `activation-final-verify.log`: **1181 testów, 1177 wykonanych, 4 opt-in pominięte, zero failures/errors**. Dodatkowo3 testy skryptu operatora PASS. Nowy JAR SHA256 `f0a1e84a42776729beeacb1bdf80b1257d479c150e9b5495c500c07ea4618f0e` w `SHARED/releases/2026-11-28-llamacpp-activation`.
+
+Rzeczywisty nowy JAR / lokalna Ollama: powitanie, tożsamość, autoryzowany GET state, PUT z nieprawidłowymi typami/enumami → konkretne409 PASS (`activation-local.json`). Nie jest to test uruchomienia produkcyjnego GGUF. Fixture InferenceSwitchProtocolTest19 i LlamaServerProcessTest8 obejmują zapis/restart/rollback, model-path aliases, sloty, walidację, health oraz resampling po unload; proces i GPU są w nich symulowane, serwer HTTP jest rzeczywisty.
+
+Macierz15 produkcyjnych scenariuszy i gotowe komendy: `docs/inference/LLAMACPP_PRODUCTION_ACTIVATION.md`. Wszystkie produkcyjne pozycje **NOT_VERIFIED** w tej sesji (brak Ubuntu/GPU/modeli). Wskazana ręczna wydajność/Vision to dane użytkownika; nie oznaczono OCR ani structured output PASS. Nie zmieniono globalnych defaultów sprzętu i nie zaniżono budżetu/rezerwy VRAM. Voice jest zewnętrzną usługą HTTP; jej szczytowego GPU nie zweryfikowano, pomiar obejmuje aktualną pamięć wszystkich usług na GPU.
+
+### Końcowe wyniki P0 aktywacji (zastępują1181 z etapu pośredniego)
+`activation-release-verify.log`:1183 testy,1179 wykonanych bez błędów,4 skip; InferenceSwitchProtocolTest20 i LlamaServerProcessTest9. Dodatkowo4 testy operatorowego skryptu PASS. Dokładny JAR `5fbdb34d0164da8e0b2c2529b9e32755767ec8ba0b89211b69dad5d388f0bbb7` przeszedł rzeczywisty lokalny REST/powitanie/tożsamość oraz odrzucenie budget0 przed unload (`activation-local.json`, cztery błędy409 z zachowanym code). Wejściowy profil nadal0, gotowy profil powstaje wyłącznie po rzeczywistym pomiarze Ubuntu. Nie ma produkcyjnego PASS; macierz15 i etapy przepływu w dokumencie aktywacji/pakiecie. Starszy pośredni hash f0a1... nie jest finalnym JAR.

@@ -15,3 +15,6 @@ Adaptive UI Engine: wyłącznie dokumentacja istniejącego pomysłu z ../FUTURE_
 
 ## Stan końcowy lokalnego etapu
 Etapy 1–6 wykonane w dostępnym środowisku; zakresy i 22 statusy w STABILITY_TEST_REPORT.md. Nowy JAR i dowody są w SHARED/releases/2026-11-28-stability. Pozostają próby produkcyjnego llama/VRAM/przełączenia, kont integracyjnych, vision/audio/bridge oraz ograniczenia opisane w ISSUES. Nie wdrażać ani aktywować niezmierzonego profilu. Następne wznowienie: sprawdzić wyłącznie otwarte ograniczenia w docelowym środowisku, nie powtarzać ukończonych analiz.
+
+## P0 Production Activation — kolejny etap
+Lokalne poprawki aktywacji, regresje, nowy JAR i procedura pomiaru/API przygotowane. Specjalny pakiet: SHARED/releases/2026-11-28-llamacpp-activation. Produkcyjny krok pozostaje NOT_VERIFIED; operator wykonuje docs/inference/LLAMACPP_PRODUCTION_ACTIVATION.md na Ubuntu. Nie uruchamiać nowego profilu GPU przed pomiarem; nie wdrażać automatycznie i nie powtarzać poprzedniego pełnego audytu.

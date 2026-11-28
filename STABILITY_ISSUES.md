@@ -37,3 +37,10 @@ Nie kopiować statusów historycznych testów jako dowodu bieżącego wydania.
 
 - CORE-12 / P0 / PASS (celowana regresja i live): niepełny plan pomijał jawny identyfikator; kontrola kompletności identyfikatorów i ograniczona naprawa przed startem workerów. Nie jest to pełny deterministyczny dowód pokrycia dowolnej semantyki.
 - CORE-13 / P1 / PASS (live finalnego JAR): dokument Knowledge Vault skierowany do browser/Windows. Rozdzielono instrukcje źródeł knowledge/browser/web; powtórny odczyt poprawny. Zachowano oryginalny FAIL i pełną regresję.
+
+## P0 Production Activation — aktualizacja
+- ACT-01 / naprawione i regresja: maskowanie źródłowego kodu przez ENGINE_SWITCH_FAILED; sprawdzenie wyniku rollbacku i zamknięcie admission po jego błędzie.
+- ACT-02 / naprawione i regresja: niepodane CPU/batch dopisywane do profilu; teraz defaulty backendu, bez losowego samplera.
+- ACT-03 / naprawione i regresja: HTTP200 bez healthok, aliasy bez związania z plikiem, ograniczenia /slots, bounded switch lock/timeout oraz opóźnione zwolnienie VRAM.
+- ACT-04 / naprawione i regresja: niezmierzony budżet GPU odrzucany przed unload; zajęty port nie jest adoptowany.
+- ACT-ENV / NOT_VERIFIED: faktyczna przyczyna błędu na Ubuntu,16GiB VRAM, aktywacja przez produkcyjny API, Voice peak i15 scenariuszy wymagają operatora. Nie stwierdzono produkcyjnego PASS na podstawie fixture. Skrypt pomiaru/profilu/API/cyklu/restartu i dokładne komendy dostarczone.

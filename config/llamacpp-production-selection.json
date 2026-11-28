@@ -19,6 +19,8 @@
       "VISION",
       "TOOLS",
       "REASONING"
-    ]
+    ],
+    "memoryMapping": true,
+    "timeoutSeconds": 180
   }
 }

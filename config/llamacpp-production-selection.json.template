@@ -15,6 +15,12 @@
     "contextSize": 24576,
     "parallelSlots": 3,
     "maxOutputTokens": 2048,
-    "declaredCapabilities": ["VISION", "TOOLS", "REASONING"]
+    "declaredCapabilities": [
+      "VISION",
+      "TOOLS",
+      "REASONING"
+    ],
+    "memoryMapping": true,
+    "timeoutSeconds": 180
   }
 }

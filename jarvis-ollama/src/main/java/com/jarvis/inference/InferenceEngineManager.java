@@ -42,9 +42,13 @@ public class InferenceEngineManager implements InferenceControl {
  @Override public int contextPerRequest(Selection snapshot){int configured=InferenceControl.super.contextPerRequest(snapshot);var active=selected;return active!=null&&active.configurationId().equals(snapshot.configurationId())&&observedContextPerSlot>0?Math.min(configured,observedContextPerSlot):configured;}
  private void observeLimits(Map<String,Object> parameters){
   observedContextPerSlot=0;
+  try{var slots=json(properties.baseUrl()+"/slots",null);if(slots.isArray()&&!slots.isEmpty()){
+   if(slots.size()!=((Number)parameters.getOrDefault("parallelSlots",1)).intValue())throw new AIProviderException("RUNTIME_SLOT_MISMATCH");
+   int smallest=Integer.MAX_VALUE;for(var slot:slots){int size=slot.path("n_ctx").asInt(0);if(size>0)smallest=Math.min(smallest,size);}if(smallest<Integer.MAX_VALUE)observedContextPerSlot=smallest;
+  }}catch(AIProviderException failure){if(failure.getMessage().startsWith("RUNTIME_SLOT_MISMATCH"))throw failure;}
   try{var props=json(properties.baseUrl()+"/props",null);int slots=props.path("total_slots").asInt(0);int context=props.path("default_generation_settings").path("n_ctx").asInt(0);
    if(slots>0&&slots!=((Number)parameters.getOrDefault("parallelSlots",1)).intValue())throw new AIProviderException("RUNTIME_SLOT_MISMATCH");
-   if(context>0)observedContextPerSlot=context;
+   if(context>0)observedContextPerSlot=observedContextPerSlot>0?Math.min(observedContextPerSlot,context):context;
   }catch(AIProviderException failure){if(failure.getMessage().equals("RUNTIME_SLOT_MISMATCH"))throw failure;}
  }
 
@@ -110,9 +114,10 @@ public class InferenceEngineManager implements InferenceControl {
   Set<String> allowed=Set.of("contextSize","maxOutputTokens","temperature","topP","topK","repeatPenalty","seed","reasoning","reasoningEffort","timeoutSeconds","gpuLayers","gpuBudgetMiB","cpuThreads","batchSize","microBatchSize","flashAttention","cacheTypeK","cacheTypeV","parallelSlots","chatTemplate","jinja","mmproj","memoryMapping","declaredCapabilities");
   if(!allowed.containsAll(p.keySet()))throw new AIProviderException("UNSUPPORTED_PARAMETERS");
   bounded(p,"contextSize",512,32768,4096);bounded(p,"maxOutputTokens",1,16384,1024);bounded(p,"timeoutSeconds",1,1800,120);
-  bounded(p,"gpuLayers",0,200,0);bounded(p,"gpuBudgetMiB",0,16384,0);bounded(p,"cpuThreads",1,64,8);bounded(p,"batchSize",1,4096,512);bounded(p,"microBatchSize",1,512,128);bounded(p,"parallelSlots",1,16,1);
+  bounded(p,"gpuLayers",0,200,0);bounded(p,"gpuBudgetMiB",0,16384,0);if(p.containsKey("cpuThreads"))bounded(p,"cpuThreads",1,64,8);if(p.containsKey("batchSize"))bounded(p,"batchSize",1,4096,512);if(p.containsKey("microBatchSize"))bounded(p,"microBatchSize",1,512,128);bounded(p,"parallelSlots",1,16,1);
+  if(((Number)p.get("gpuLayers")).intValue()>0&&((Number)p.get("gpuBudgetMiB")).intValue()<1)throw new AIProviderException("INSUFFICIENT_OR_UNVERIFIED_VRAM: measured gpuBudgetMiB is required before GPU activation; active engine was not unloaded");
   if(((Number)p.get("maxOutputTokens")).intValue()>=((Number)p.get("contextSize")).intValue()/((Number)p.get("parallelSlots")).intValue())throw new AIProviderException("INVALID_OUTPUT_CONTEXT_BUDGET");
-  if(((Number)p.get("microBatchSize")).intValue()>((Number)p.get("batchSize")).intValue())throw new AIProviderException("INVALID_BATCH_SIZE");
+  if(p.containsKey("microBatchSize")&&p.containsKey("batchSize")&&((Number)p.get("microBatchSize")).intValue()>((Number)p.get("batchSize")).intValue())throw new AIProviderException("INVALID_BATCH_SIZE");
   for(String key:List.of("temperature","topP","repeatPenalty"))if(p.containsKey(key)){if(!(p.get(key) instanceof Number n)||!Double.isFinite(n.doubleValue())||n.doubleValue()<0||n.doubleValue()>(key.equals("topP")?1:2))throw new AIProviderException("INVALID_PARAMETER: "+key);}
   if(p.containsKey("topK"))bounded(p,"topK",0,1000,40);
   if(p.containsKey("seed")&&(!(p.get("seed") instanceof Number n)||n.doubleValue()!=n.longValue()))throw new AIProviderException("INVALID_SEED");
@@ -128,9 +133,10 @@ public class InferenceEngineManager implements InferenceControl {
   return Map.copyOf(p);
  }
  private void bounded(Map<String,Object> p,String key,int min,int max,int fallback){Object v=p.getOrDefault(key,fallback);if(!(v instanceof Number n)||!Double.isFinite(n.doubleValue())||n.doubleValue()!=n.intValue()||n.intValue()<min||n.intValue()>max)throw new AIProviderException("INVALID_PARAMETER: "+key);p.put(key,((Number)v).intValue());}
- private final Object switchLock=new Object();
+ private final java.util.concurrent.locks.ReentrantLock switchLock=new java.util.concurrent.locks.ReentrantLock(true);
  public Map<String,Object> switchTo(String engine,String model,Map<String,Object> input){
-  synchronized(switchLock){return switchInternal(engine,model,input);}
+  try{if(!switchLock.tryLock(30,TimeUnit.SECONDS))throw new AIProviderException("ENGINE_BUSY: another switch is in progress");}catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new AIProviderException("CANCELLED",interrupted);}
+  try{return switchInternal(engine,model,input);}finally{switchLock.unlock();}
  }
  private Map<String,Object> switchInternal(String engine,String model,Map<String,Object> input){
   if(engine==null||!Set.of("ollama","llamacpp").contains(engine))throw new AIProviderException("UNKNOWN_ENGINE");
@@ -151,17 +157,17 @@ public class InferenceEngineManager implements InferenceControl {
     if(previous.engine().equals("llamacpp"))process.stop();
     if(engine.equals("llamacpp")){
      if(previous.engine().equals("ollama"))unloadOllama();checkResources(p);status="LOADING_MODEL";publish(owner,operation);
-     process.start(modelPath,model,p);process.awaitReady(Duration.ofSeconds(180));verifyModels(model);observeLimits(p);
+     process.start(modelPath,model,p);process.awaitReady(Duration.ofSeconds(((Number)p.get("timeoutSeconds")).intValue()));verifyModels(model);observeLimits(p);
     }else {observedContextPerSlot=0;unloadOllama();warmOllama(model);}
     Selection next=new Selection(UUID.randomUUID().toString(),engine,model,p);
     persist(next);
     if(engine.equals("ollama")){var result=ollama.switchTo(model);if(!result.success())throw new AIProviderException("OLLAMA_SELECTION_FAILED: "+result.error());}
     saveProfile(next);selected=next;gate.activate(engine);status="READY";error="";publish(owner,operation);
    }catch(Exception failure){
-    status="RECOVERING";error=failure.getMessage();publish(owner,operation);
-    try{process.stop();if(previous.engine().equals("llamacpp")){process.start(validateModel(previous.model()),previous.model(),previous.parameters());process.awaitReady(Duration.ofSeconds(180));observeLimits(previous.parameters());}else{observedContextPerSlot=0;warmOllama(previous.model());ollama.switchTo(previous.model());}persist(previous,false);selected=previous;gate.activate(previous.engine());status="READY";}
-    catch(Exception recovery){status="ERROR";error+="; ROLLBACK_FAILED: "+recovery.getMessage();gate.activate("unavailable");}
-    publish(owner,operation);throw new AIProviderException("ENGINE_SWITCH_FAILED: "+error,failure);
+    status="RECOVERING";error=failure instanceof AIProviderException&&failure.getMessage()!=null?failure.getMessage():"ENGINE_SWITCH_FAILED: "+failure.getClass().getSimpleName();String activationError=error;boolean rollbackFailed=false;publish(owner,operation);
+    try{process.stop();if(previous.engine().equals("llamacpp")){process.start(validateModel(previous.model()),previous.model(),previous.parameters());process.awaitReady(Duration.ofSeconds(((Number)previous.parameters().getOrDefault("timeoutSeconds",180)).intValue()));verifyModels(previous.model());observeLimits(previous.parameters());}else{observedContextPerSlot=0;warmOllama(previous.model());var restored=ollama.switchTo(previous.model());if(restored==null||!restored.success())throw new AIProviderException("OLLAMA_SELECTION_FAILED: rollback could not restore selection");}persist(previous,false);selected=previous;gate.activate(previous.engine());status="READY";}
+    catch(Exception recovery){rollbackFailed=true;status="ERROR";error+="; ROLLBACK_FAILED: "+recovery.getMessage();gate.activate("unavailable");}
+    publish(owner,operation);throw new AIProviderException(rollbackFailed?"ROLLBACK_FAILED: activation="+activationError+"; "+error:error,failure);
    }
   }
   return Map.of("operationId",operation,"selection",selection(),"status",status);
@@ -174,10 +180,15 @@ public class InferenceEngineManager implements InferenceControl {
   try{Files.write(temporary,mapper.writeValueAsBytes(next));try(var channel=java.nio.channels.FileChannel.open(temporary,StandardOpenOption.WRITE)){channel.force(true);}Files.move(temporary,path,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}finally{Files.deleteIfExists(temporary);}
  }
  private JsonNode ollama(String endpoint,Object body){return json(ollamaProperties.baseUrl()+endpoint,body);}
- private JsonNode json(String url,Object body){try{var request=HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(180));if(body==null)request.GET();else request.header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)));var response=http.send(request.build(),HttpResponse.BodyHandlers.ofString());if(response.statusCode()!=200)throw new AIProviderException("BACKEND_HTTP_"+response.statusCode());return mapper.readTree(response.body());}catch(Exception e){if(e instanceof InterruptedException)Thread.currentThread().interrupt();throw new AIProviderException("ENGINE_CONTROL_FAILED",e);}}
+ private JsonNode json(String url,Object body){try{var request=HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(180));if(body==null)request.GET();else request.header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)));var response=http.send(request.build(),HttpResponse.BodyHandlers.ofString());if(response.statusCode()!=200)throw new AIProviderException("BACKEND_HTTP_"+response.statusCode());return mapper.readTree(response.body());}catch(Exception e){if(e instanceof InterruptedException)Thread.currentThread().interrupt();if(e instanceof AIProviderException known)throw known;throw new AIProviderException("ENGINE_CONTROL_FAILED: "+e.getClass().getSimpleName(),e);}}
  private void unloadOllama(){for(JsonNode m:ollama("/api/ps",null).path("models"))ollama("/api/generate",Map.of("model",m.path("name").asText(),"keep_alive",0,"stream",false));long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(30);while(!ollama("/api/ps",null).path("models").isEmpty()){if(System.nanoTime()>end)throw new AIProviderException("OLLAMA_UNLOAD_TIMEOUT");try{Thread.sleep(200);}catch(InterruptedException e){Thread.currentThread().interrupt();throw new AIProviderException("CANCELLED",e);}}}
  private void warmOllama(String model){ollama("/api/generate",Map.of("model",model,"keep_alive",ollamaProperties.keepAlive(),"stream",false));}
- private void verifyModels(String model){boolean found=false;for(JsonNode row:json(properties.baseUrl()+"/v1/models",null).path("data"))if(row.path("id").asText().equals(model))found=true;if(!found)throw new AIProviderException("MODEL_READINESS_MISMATCH");}
+ private void verifyModels(String model){var ids=new ArrayList<String>();for(JsonNode row:json(properties.baseUrl()+"/v1/models",null).path("data")){String id=row.path("id").asText();ids.add(id);if(id.equals(model))return;}
+  // A backend may expose its physical path rather than --alias. Accept only an exact
+  // canonical model binding from props, never an arbitrary first model/basename.
+  try{var props=json(properties.baseUrl()+"/props",null);Path expected=validateModel(model);for(String field:List.of("model_path","model")){String value=props.path(field).asText("");if(!value.isBlank()&&Path.of(value).isAbsolute()&&Path.of(value).toRealPath().equals(expected.toRealPath()))return;}}catch(Exception ignored){}
+  throw new AIProviderException("MODEL_READINESS_MISMATCH: expected="+model+", reported="+ids);
+ }
  public Map<String,Object> process(String action){if(action==null||!Set.of("start","restart","stop").contains(action))throw new AIProviderException("INVALID_PROCESS_ACTION");var s=selection();if(!s.engine().equals("llamacpp"))throw new AIProviderException("ENGINE_INACTIVE");if(action.equals("stop")){try(var lease=gate.exclusive()){process.stop();status="STOPPED";gate.activate("unavailable");}return state();}return switchTo(s.engine(),s.model(),s.parameters());}
  public void validateCapabilities(List<ModelMessage> messages,List<NativeToolDefinition> tools,Map<String,Object> schema){var caps=(List<?>)selection().parameters().getOrDefault("declaredCapabilities",List.of());if(!tools.isEmpty()&&!caps.contains("TOOLS"))throw new AIProviderException("CAPABILITY_REQUIRED: TOOLS");if(!schema.isEmpty()&&!caps.contains("STRUCTURED_OUTPUT"))throw new AIProviderException("CAPABILITY_REQUIRED: STRUCTURED_OUTPUT");if(messages.stream().anyMatch(m->!m.images().isEmpty())&&!caps.contains("VISION"))throw new AIProviderException("CAPABILITY_REQUIRED: VISION");}
  public void metrics(long start,long first,ModelUsage usage){long end=System.nanoTime();Map<String,Object> m=new LinkedHashMap<>();m.put("totalMs",TimeUnit.NANOSECONDS.toMillis(end-start));m.put("timeToFirstTokenMs",first==0?null:TimeUnit.NANOSECONDS.toMillis(first-start));m.put("usage",usage);m.put("generationTokensPerSecond",first==0||usage.completionTokens()==0?null:usage.completionTokens()*1e9/Math.max(1,end-first));lastMetrics=Collections.unmodifiableMap(m);}
@@ -190,9 +201,9 @@ public class InferenceEngineManager implements InferenceControl {
   schema.put("gpuLayers",Map.of("type","integer","minimum",0,"maximum",200,"default",0));
   schema.put("gpuBudgetMiB",Map.of("type","integer","minimum",0,"maximum",16384,"default",0));
   schema.put("timeoutSeconds",Map.of("type","integer","minimum",1,"maximum",1800,"default",120));
-  schema.put("cpuThreads",Map.of("type","integer","minimum",1,"maximum",64,"default",8));
-  schema.put("batchSize",Map.of("type","integer","minimum",1,"maximum",4096,"default",512));
-  schema.put("microBatchSize",Map.of("type","integer","minimum",1,"maximum",512,"default",128));
+  schema.put("cpuThreads",Map.of("type","integer","minimum",1,"maximum",64,"description","Optional; omitted uses llama-server default"));
+  schema.put("batchSize",Map.of("type","integer","minimum",1,"maximum",4096,"description","Optional; omitted uses llama-server default"));
+  schema.put("microBatchSize",Map.of("type","integer","minimum",1,"maximum",512,"description","Optional; omitted uses llama-server default"));
   schema.put("temperature",Map.of("type","number","minimum",0,"maximum",2));schema.put("topP",Map.of("type","number","minimum",0,"maximum",1));schema.put("repeatPenalty",Map.of("type","number","minimum",0,"maximum",2));schema.put("topK",Map.of("type","integer","minimum",0,"maximum",1000));schema.put("seed",Map.of("type","integer"));
   schema.put("reasoning",Map.of("enum",List.of("on","off","auto"),"requiresReload",true));
   schema.put("reasoningEffort",Map.of("enum",List.of("low","medium","high"),"requiresCapability","REASONING"));schema.put("flashAttention",Map.of("enum",List.of("on","off","auto")));
@@ -204,7 +215,12 @@ public class InferenceEngineManager implements InferenceControl {
  }
  public String residency(){var s=selection();if(s.engine().equals("llamacpp"))return process.alive()&&process.healthy()?"LOADED":"NOT_LOADED";try{for(var row:ollama("/api/ps",null).path("models"))if(row.path("name").asText().equals(s.model()))return "LOADED";return "NOT_LOADED";}catch(Exception e){return "UNKNOWN";}}
  public List<String> logs(){return process.logs();}
- private void checkResources(Map<String,Object> p){var memory=resources().get("ramAvailableBytes");if(memory instanceof Long bytes&&bytes<8L*1024*1024*1024)throw new AIProviderException("INSUFFICIENT_RAM: 8 GiB reserve required");if(((Number)p.get("gpuLayers")).intValue()==0)return;var sample=resources();Object free=sample.get("gpuFreeMiB");int budget=((Number)p.get("gpuBudgetMiB")).intValue();if(!(free instanceof Long n)||budget<1||n<budget+2048)throw new AIProviderException("INSUFFICIENT_OR_UNVERIFIED_VRAM: gpuFreeMiB="+free+", gpuBudgetMiB="+budget+", reserveMiB=2048, requiredFreeMiB="+(budget+2048)+"; action=verify nvidia-smi availability and approve a model/KV/projector VRAM budget before activation");}
+ private void checkResources(Map<String,Object> p){var memory=resources().get("ramAvailableBytes");if(memory instanceof Long bytes&&bytes<8L*1024*1024*1024)throw new AIProviderException("INSUFFICIENT_RAM: 8 GiB reserve required");if(((Number)p.get("gpuLayers")).intValue()==0)return;var sample=resources();Object free=sample.get("gpuFreeMiB");int budget=((Number)p.get("gpuBudgetMiB")).intValue();
+  // /api/ps can become empty just before the driver releases the allocation.
+  // Bounded resampling observes actual free memory, never reduces the approved budget.
+  long releaseDeadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
+  while(budget>0&&free instanceof Long available&&available<budget+2048&&System.nanoTime()<releaseDeadline){try{Thread.sleep(200);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new AIProviderException("CANCELLED",interrupted);}free=resources().get("gpuFreeMiB");}
+ if(!(free instanceof Long n)||budget<1||n<budget+2048)throw new AIProviderException("INSUFFICIENT_OR_UNVERIFIED_VRAM: gpuFreeMiB="+free+", gpuBudgetMiB="+budget+", reserveMiB=2048, requiredFreeMiB="+(budget+2048)+"; action=verify nvidia-smi availability and approve a model/KV/projector VRAM budget before activation");}
  public Map<String,Object> resources(){Map<String,Object> result=new LinkedHashMap<>();result.put("observedAt",Instant.now().toString());result.put("gpuFreeMiB",null);result.put("ramAvailableBytes",null);result.put("scope","HOST_OBSERVATION");
   try{Path mem=Path.of("/proc/meminfo");if(Files.exists(mem))for(String row:Files.readAllLines(mem))if(row.startsWith("MemAvailable:"))result.put("ramAvailableBytes",Long.parseLong(row.replaceAll("[^0-9]",""))*1024);}catch(Exception ignored){}
   Process sample=null;try{sample=new ProcessBuilder("nvidia-smi","--query-gpu=memory.free","--format=csv,noheader,nounits").redirectErrorStream(true).start();if(sample.waitFor(2,TimeUnit.SECONDS)&&sample.exitValue()==0){String value=new String(sample.getInputStream().readAllBytes()).trim();if(value.matches("[0-9]+"))result.put("gpuFreeMiB",Long.parseLong(value));}}catch(Exception e){if(e instanceof InterruptedException)Thread.currentThread().interrupt();}finally{if(sample!=null&&sample.isAlive())sample.destroyForcibly();}result.put("status",result.get("gpuFreeMiB")==null?"UNAVAILABLE":"AVAILABLE");return result;

@@ -6,4 +6,4 @@ jarvis:
       model-directory: /mnt/dysk8tb/llamacpp-models
       port: 8082
       managed-process: true
-      configuration-file: config/inference-engine.json
+      configuration-file: /opt/jarvis/config/inference-engine.json
