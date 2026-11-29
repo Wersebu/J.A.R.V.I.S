@@ -120,7 +120,7 @@ public class OllamaRequestCoordinator implements ModelGateway {
     private void checkInterrupted(){if(Thread.currentThread().isInterrupted())throw new OllamaException("Inference cancelled before admission");}
     private boolean next(Waiting w){
         if(!eligible(w))return false;
-        return queue.stream().filter(this::eligible).min(Comparator.comparingLong(this::score).thenComparingLong(Waiting::order)).orElse(null)==w;
+        return queue.stream().filter(this::eligible).min(Comparator.<Waiting>comparingInt(item->chatPriority&&interactive(item.type())?0:1).thenComparingLong(this::score).thenComparingLong(Waiting::order)).orElse(null)==w;
     }
     private long score(Waiting w){return w.priority()-TimeUnit.NANOSECONDS.toSeconds(System.nanoTime()-w.nano())/2;}
     private boolean eligible(Waiting w){

@@ -34,7 +34,7 @@ class AssistantResponseDeliveryTest {
             var frames=new ArrayList<CognitiveEvent>();var saved=new ArrayList<ConversationMessage>();var bus=new DefaultCognitiveEventBus(mock(ExecutionTracer.class));
             var memory=mock(ConversationMemoryService.class);doAnswer(i->{saved.add(i.getArgument(1));return null;}).when(memory).addMessage(anyString(),any());
             var titles=mock(ConversationTitleService.class);var factory=new StaticListableBeanFactory();
-            factory.addBean("orchestrator",(AutonomousOrchestration)(o,c,r,m,b)->new AutonomousOrchestration.Outcome(action,answer,null,List.of()));
+            factory.addBean("orchestrator",(AutonomousOrchestration)(o,c,r,m,b)->new AutonomousOrchestration.Outcome(action,answer,"admitted-task",List.of()));
             var semantic=new AutonomousOrchestrationStage(factory.getBeanProvider(AutonomousOrchestration.class),titles);
             var modelCalls=new AtomicInteger();var model=new PipelineStage(){public String name(){return "ModelExecutionStage";}public PipelineContext execute(PipelineContext c){modelCalls.incrementAndGet();throw new AssertionError("Semantic response must bypass generation");}};
             var validation=validation(bus,memory,titles);

@@ -6,6 +6,15 @@ import org.junit.jupiter.api.Test;
 import java.util.*;
 import static org.assertj.core.api.Assertions.*;
 class ToolResultCompressionTest {
+ @org.junit.jupiter.api.Test void backendExecutionReceiptSurvivesRepeatedCompaction() throws Exception {
+  var mapper=new com.fasterxml.jackson.databind.ObjectMapper();var archive=new ToolOutputStore();
+  String receipt=java.util.UUID.randomUUID().toString();
+  String raw=mapper.writeValueAsString(java.util.Map.of("data",java.util.Map.of("executionEvidenceRef",receipt,"body","source ".repeat(10000))));
+  String compact=ToolResultCompression.compress(raw,"mail",128,archive);
+  org.junit.jupiter.api.Assertions.assertEquals(receipt,mapper.readTree(compact).path("executionEvidenceRef").asText());
+  String again=ToolResultCompression.compress(compact,"mail",128,archive);
+  org.junit.jupiter.api.Assertions.assertEquals(receipt,mapper.readTree(again).path("executionEvidenceRef").asText());
+ }
  @Test void largeResultsRemainValidJsonAndFullEvidenceIsRetrievable()throws Exception{
   var json=new ObjectMapper();var store=new ToolOutputStore();String original=json.writeValueAsString(Map.of("source","https://example.org/evidence","content","Navigation\n".repeat(3000)+"Warsaw temperature 8 C\n"+"footer\n".repeat(3000)));
   String view=ToolResultCompression.compress(original,"Warsaw temperature",600,store);var node=json.readTree(view);assertThat(ModelContextBudget.tokens(view)).isLessThanOrEqualTo(600);assertThat(view).contains("Warsaw temperature 8 C","https://example.org/evidence");String id=node.path("_shortened").path("outputId").asText();assertThat(store.get(id)).contains(original);

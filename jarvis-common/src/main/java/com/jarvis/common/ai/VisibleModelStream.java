@@ -36,7 +36,15 @@ public final class VisibleModelStream {
     private static ModelResponse conversationPart(AIProvider provider,Brain brain,List<ModelMessage> messages,AIJobType job,Consumer<String> sink,Consumer<Map<String,Object>> metrics,boolean structured){
         var input=new ArrayList<>(messages);boolean[] published={false};
         for(int attempt=0;;attempt++)try{
-            return generate(provider,brain,input,job,text->{published[0]=true;sink.accept(text);},metrics,structured);
+            var pending=new StringBuilder();boolean[] decided={false},jsonCandidate={false};
+            var result=generate(provider,brain,input,job,text->{
+                if(!decided[0]){pending.append(text);String start=pending.toString().stripLeading();if(start.isEmpty())return;decided[0]=true;jsonCandidate[0]=start.startsWith("{")||start.startsWith("[");if(!jsonCandidate[0]){published[0]=true;sink.accept(pending.toString());pending.setLength(0);}return;}
+                if(jsonCandidate[0])pending.append(text);else{published[0]=true;sink.accept(text);}
+            },metrics,structured);
+            String request=messages.stream().filter(m->m.role().equals("user")).reduce((a,b)->b).map(ModelMessage::content).orElse("");
+            if(FinalAnswerGuard.toolArguments(result.content(),List.of(),request))throw new AIProviderException("INVALID_FINAL_ANSWER: tool arguments are not an answer");
+            if(!pending.isEmpty()){published[0]=true;sink.accept(pending.toString());}
+            return result;
         }catch(RuntimeException failure){
             String code=failure.getMessage()==null?"":failure.getMessage();
             boolean invalid=code.startsWith("Structured visible answer mismatch")||code.startsWith("Incomplete structured answer")||code.startsWith("INVALID_FINAL_ANSWER");

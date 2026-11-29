@@ -203,9 +203,9 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
         try{
             for(int i=0;i<agents.size();i++){
                 var agent=agents.get(i);var dependencies=agent.dependsOn().stream().map(k->{var id=ids.get(k);if(id==null)throw new IllegalArgumentException("Dependency must reference an earlier agent");return id;}).toList();
-                var tools=new HashSet<>(agent.tools());tools.add("output__read");tools.add("output__grep");if(allowHelpers)tools.add("companion__submit");
+                var tools=new HashSet<>(agent.tools());tools.add("output__read");tools.add("output__grep");if(!agent.tools().isEmpty())for(String operation:List.of("create","get","add_step","update_step","reorder","complete"))tools.add("taskplan__"+operation);if(allowHelpers)tools.add("companion__submit");
                 var scope=new AgentScope.Scope(t.taskId(),t.taskId(),1,tools,readOnly.containsAll(agent.tools()));
-                var child=submitInternal(owner,new Request(agent.goal(),"TASK",50,600,1,agent.name(),dependencies,conversation,requestId),conversation,requestId+"/"+agent.key(),scope,key);
+                var child=submitInternal(owner,new Request(agent.goal(),"TASK",50,null,1,agent.name(),dependencies,conversation,requestId),conversation,requestId+"/"+agent.key(),scope,key);
                 ids.put(agent.key(),child.taskId());if(plan!=null)steps.put(child.taskId(),plan.steps().get(i).stepId());
                 roots.put(t.taskId(),new Root(t.taskId(),key,agents.size(),steps,false));history.put(document(owner,"orchestration-root",t.taskId(),roots.get(t.taskId())));
             }
@@ -273,13 +273,28 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
         if(!initial.isEmpty())message+="\nAdditional user instructions:\n"+String.join("\n",initial);
         while(true){
             if(Thread.currentThread().isInterrupted()||System.nanoTime()>=entry.deadline)throw new IllegalStateException("Task interrupted or expired");
-            String result=chat.chat(new ChatRequest(entry.task.executionConversationId()==null?"companion-"+entry.task.taskId():entry.task.executionConversationId(),message)).response();
+            String result=chat.chat(workerRequest(entry,message)).response();
             synchronized(this){
                 if(entry.instructions.isEmpty()){entry.acceptingInstructions=false;return result;}
                 message="Continue the task with these additional authenticated user instructions:\n"+String.join("\n",entry.instructions);entry.instructions.clear();
             }
         }
     }
+    private ChatRequest workerRequest(Entry entry,String message){
+        String conversation=entry.task.executionConversationId()==null?"companion-"+entry.task.taskId():entry.task.executionConversationId();
+        if(entry.submission!=null){
+            String snapshotKey=entry.task.conversationId()+"/"+entry.submission.request().parentRequestId();
+            var snapshot=history.find(entry.owner,"main-conversation-context",snapshotKey);
+            if(snapshot.isPresent())try{
+                for(var reference:mapper.readTree(snapshot.get().body()).path("referenceData"))if(reference.path("source").asText().equals("current-request-environment")){
+                    var data=mapper.readTree(reference.path("text").asText());
+                    return new ChatRequest(conversation,message,Instant.now(),null,List.of(),data.path("activeCodingWorkspaceId").asText(""),data.path("activeCodingWorkspaceName").asText(""),data.path("activeCodingWorkspaceHost").asText(""),data.path("workingDirectory").asText(""));
+                }
+            }catch(com.fasterxml.jackson.core.JsonProcessingException failure){throw new IllegalStateException("Cannot restore worker execution context",failure);}
+        }
+        return new ChatRequest(conversation,message);
+    }
+
     public synchronized Task instruct(String owner,String id,String message){
         Entry e=owned(owner,id);
         if(!e.acceptingInstructions||!Set.of("QUEUED","RUNNING").contains(e.task.state()))throw new ResponseStatusException(HttpStatus.CONFLICT,"Task is no longer accepting instructions");

@@ -5,6 +5,18 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 class OllamaGatewayConcurrencyTest {
+    @Test void conversationOutranksQueuedBackgroundEvenWithLowerProfilePriority() throws Exception {
+        var gateway=new OllamaRequestCoordinator(true,mock(CognitiveEventBus.class),1,0,8,0,2000);
+        var occupied=gateway.acquire(AIJobType.CHAT,"occupied");var order=new java.util.concurrent.CopyOnWriteArrayList<String>();
+        try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)){
+            var background=pool.submit(()->{try(var settings=com.jarvis.common.ai.InferenceSettingsContext.open(new com.jarvis.common.ai.InferenceSettingsContext.Settings("worker",0,true,Long.MAX_VALUE));var permit=gateway.acquire(AIJobType.BACKGROUND,"worker")){order.add("worker");}});
+            var foreground=pool.submit(()->{try(var settings=com.jarvis.common.ai.InferenceSettingsContext.open(new com.jarvis.common.ai.InferenceSettingsContext.Settings("conversation",100,false,Long.MAX_VALUE));var permit=gateway.acquire(AIJobType.CHAT,"conversation")){order.add("conversation");}});
+            long end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(1);while((Integer)gateway.snapshot().get("waitingRequests")<2&&System.nanoTime()<end)Thread.sleep(2);
+            occupied.close();foreground.get(2,java.util.concurrent.TimeUnit.SECONDS);background.get(2,java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(java.util.List.of("conversation","worker"),order);
+        }finally{occupied.close();}
+    }
+
     @Test void twoRequestsHoldPermitsConcurrentlyAndReservationProtectsConversation() throws Exception {
         var gateway=new OllamaRequestCoordinator(true,mock(CognitiveEventBus.class),2,1,8,0,100);
         try(var background=gateway.acquire(AIJobType.BACKGROUND,"one")) {

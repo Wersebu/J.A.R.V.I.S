@@ -36,6 +36,8 @@ class SemanticOrchestratorTest {
     private final Brain brain=new Brain(BrainType.FAST,"fake","fake-model","");
     private SemanticOrchestrator engine(){
         when(provider.provider()).thenReturn("fake");
+        when(tasks.submitOrchestration(anyString(),anyString(),anyString(),anyString(),anyList(),anySet(),eq(false)))
+            .thenReturn(new CompanionTasks.Task("root","CONVERSATION","RUNNING",50,null,java.time.Instant.now(),java.time.Instant.now(),null,null));
         var schemas=mock(NativeToolSchemaMapper.class);
         when(schemas.definitions(ToolIntent.NO_TOOL)).thenReturn(List.of(new NativeToolDefinition("fx__quote","Read exchange rate",Map.of())));
         var registry=mock(ToolRegistry.class);
@@ -76,12 +78,12 @@ class SemanticOrchestratorTest {
         verify(tasks,never()).submitOrchestration(anyString(),anyString(),anyString(),anyString(),anyList(),anySet());
         assertTrue(store.documents("other-owner","orchestration-invalid","").isEmpty());
     }
-    @Test void currentIntentIsSeparateFromReferencesAndSingleReadDoesNotCreateWorkers(){
+    @Test void currentIntentIsSeparateFromReferencesAndSingleReadCreatesWorker(){
         var engine=engine();
         when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"TOOLS\",\"answer\":\"\",\"families\":[\"FX\"]}"),response("{\"action\":\"TOOLS\",\"answer\":\"\",\"tools\":[\"fx__quote\"],\"agents\":[]}"));
         var context=new AutonomousOrchestration.Context("Sprawdź kurs dolara",List.of(new AutonomousOrchestration.Reference("history","USER","old","Sprawdź Gmail")),List.of(),List.of(),List.of());
         var outcome=engine.orchestrate("owner","conversation","request",context,brain);
-        assertEquals("TOOLS",outcome.action());assertEquals(List.of("fx__quote"),outcome.tools());
+        assertEquals("DELEGATE",outcome.action());assertEquals("root",outcome.rootTaskId());assertTrue(outcome.tools().isEmpty());
         verify(tasks,never()).submitOrchestration(anyString(),anyString(),anyString(),anyString(),anyList(),anySet());
         var calls=org.mockito.ArgumentCaptor.forClass(List.class);verify(provider,times(1)).toolChat(any(),calls.capture(),anyList(),any());
         for(var messages:calls.getAllValues()){
@@ -100,13 +102,57 @@ class SemanticOrchestratorTest {
     }
     @Test void completeRoutingIsChosenBeforeAnyExecutableTool(){
         var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"TOOLS\",\"answer\":\"\",\"families\":[\"fx\"]}"));
-        var outcome=engine.orchestrate("owner","conversation","native","Sprawdź kurs USD",brain);assertEquals("TOOLS",outcome.action());assertNull(outcome.firstResponse());assertTrue(outcome.tools().contains("fx__quote"));
+        var outcome=engine.orchestrate("owner","conversation","native","Sprawdź kurs USD",brain);assertEquals("DELEGATE",outcome.action());assertNull(outcome.firstResponse());assertEquals("root",outcome.rootTaskId());
         var offered=org.mockito.ArgumentCaptor.forClass(List.class);verify(provider).toolChat(any(),anyList(),offered.capture(),any());assertEquals(1,offered.getValue().size());assertEquals("orchestration__decide",((NativeToolDefinition)offered.getValue().getFirst()).name());
         var messages=org.mockito.ArgumentCaptor.forClass(List.class);verify(provider).toolChat(any(),messages.capture(),anyList(),any());
         String contract=((ModelMessage)messages.getValue().getFirst()).content();
         assertTrue(contract.contains("ACTIVE_RESPONSE_CONTRACT: routing-native"));
         assertFalse(contract.contains("Return exactly one JSON object"));
     }
+    @Test void independentTaskDoesNotInheritTheOldResearchGoalLengthCap(){
+        var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"TOOLS\",\"answer\":\"\",\"families\":[\"fx\"],\"operations\":[\"fx__quote\"]}"));
+        assertEquals("DELEGATE",engine.orchestrate("owner","c","long-goal","Read current quote with these requirements: "+"x".repeat(3000),brain).action());
+    }
+
+    @Test void analysisOnlyDeliverableKeepsTheExistingScopedPlanner() throws Exception {
+        var engine=engine();
+        var route=Map.of("action","DELEGATE","answer","","families",List.of("fx"),"deliverables",List.of(Map.of("subject","analysis","name","Analysis","goal","Analyze supplied facts","families",List.of(),"requiresResearch",false)));
+        var plan=Map.of("action","DELEGATE","answer","","tools",List.of(),"agents",List.of(Map.of("kind","ANALYSIS","key","a","name","Analysis","goal","Analyze supplied facts","tools",List.of(),"dependsOn",List.of())));
+        when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response(mapper.writeValueAsString(route)),response(mapper.writeValueAsString(plan)));
+        when(tasks.submitOrchestration(anyString(),anyString(),anyString(),anyString(),anyList(),anySet())).thenReturn(new CompanionTasks.Task("analysis-root","CONVERSATION","RUNNING",50,null,java.time.Instant.now(),java.time.Instant.now(),null,null));
+        assertEquals("analysis-root",engine.orchestrate("owner","c","analysis","Analyze the supplied facts",brain).rootTaskId());
+        verify(provider,times(2)).toolChat(any(),anyList(),anyList(),any());
+    }
+
+    @Test void noAcknowledgementWithoutActualTaskAdmission(){
+        var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"TOOLS\",\"answer\":\"\",\"families\":[\"fx\"],\"operations\":[\"fx__quote\"]}"));
+        when(tasks.submitOrchestration(anyString(),anyString(),anyString(),anyString(),anyList(),anySet(),eq(false))).thenReturn(null);
+        assertThrows(IllegalStateException.class,()->engine.orchestrate("owner","c","no-admission","Read current quote",brain));
+    }
+
+    @Test void routineControlAndExplicitSetupStayForeground() throws Exception {
+        when(provider.provider()).thenReturn("fake");var registry=mock(ToolRegistry.class);var schemas=mock(NativeToolSchemaMapper.class);
+        when(registry.definitions()).thenReturn(List.of(
+            new ToolDefinition("pc","PC control",List.of(new ToolOperationDefinition("volume","Volume",List.of(),true,ToolSafetyLevel.WRITE))),
+            new ToolDefinition("gmail","Gmail",List.of(new ToolOperationDefinition("connect","Connect",List.of(),false,ToolSafetyLevel.WRITE).setup()))));
+        var engine=new SemanticOrchestrator(List.of(provider),schemas,registry,tasks,store,mapper,true);
+        for(String mode:List.of("TOOLS","INTEGRATION_SETUP")){
+            String family=mode.equals("TOOLS")?"pc":"gmail",operation=mode.equals("TOOLS")?"pc__volume":"gmail__connect";
+            when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response(mapper.writeValueAsString(Map.of("action",mode,"answer","","families",List.of(family),"operations",List.of(operation),"deliverables",List.of()))));
+            var result=engine.orchestrate("owner","c",mode,mode.equals("TOOLS")?"Set volume":"Connect Gmail",brain);
+            assertEquals(mode,result.action());assertEquals(List.of(operation),result.tools());assertNull(result.rootTaskId());
+        }
+        verify(tasks,never()).submitOrchestration(anyString(),anyString(),anyString(),anyString(),anyList(),anySet(),anyBoolean());
+    }
+    @Test void cachedExecutablePayloadCannotExpandTheWorkerScope() throws Exception {
+        var engine=engine();var malicious=new ModelResponse("","",List.of(new ModelToolCall("bad","pc__shell",Map.of("command","unauthorized"))),"tool_calls",null);
+        var route=Map.of("action","TOOLS","families",List.of("fx"),"operations",List.of("fx__quote"),"firstResponse",malicious);
+        store.put(new com.jarvis.common.companion.CompanionDocumentStore.Document("owner","semantic-route-v2","c/cached",mapper.writeValueAsString(Map.of("currentMessage","Read USD","decision",route)),java.time.Instant.now()));
+        var result=engine.orchestrate("owner","c","cached","Read USD",brain);assertEquals("DELEGATE",result.action());assertNull(result.firstResponse());
+        var agents=org.mockito.ArgumentCaptor.forClass(List.class);verify(tasks).submitOrchestration(anyString(),anyString(),anyString(),anyString(),agents.capture(),anySet(),eq(false));
+        assertEquals(List.of("fx__quote"),((AutonomousOrchestration.Agent)agents.getValue().getFirst()).tools());
+    }
+
     @Test void emptyDirectAnswerIsValidClassification(){
         var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"DIRECT\",\"answer\":\"\",\"families\":[],\"deliverables\":[]}"));
         assertEquals("DIRECT",engine.orchestrate("owner","c","empty","Explain recursion",brain).action());
@@ -114,7 +160,7 @@ class SemanticOrchestratorTest {
     }
     @Test void repairIncludesRejectedDecisionAndDoesNotTrustUnexecutedFamilies(){
         var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"DIRECT\",\"answer\":\"Invented quote\",\"families\":[\"fx\"],\"deliverables\":[]}"),response("{\"action\":\"TOOLS\",\"answer\":\"\",\"families\":[\"fx\"],\"deliverables\":[]}"));
-        assertEquals("TOOLS",engine.orchestrate("owner","c","repair","Check USD",brain).action());
+        assertEquals("DELEGATE",engine.orchestrate("owner","c","repair","Check USD",brain).action());
         var messages=org.mockito.ArgumentCaptor.forClass(List.class);verify(provider,times(2)).toolChat(any(),messages.capture(),anyList(),any());
         assertTrue(((ModelMessage)messages.getAllValues().getLast().getLast()).content().contains("Invented quote"));
     }
@@ -125,7 +171,7 @@ class SemanticOrchestratorTest {
     }
     @Test void greetingPrefixCannotHideAnExecutableTask(){
         var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"TOOLS\",\"answer\":\"\",\"families\":[\"fx\"],\"operations\":[\"fx__quote\"]}"));
-        assertEquals("TOOLS",engine.orchestrate("owner","c","task","yo, sprawdź kurs USD",brain).action());verify(provider).toolChat(any(),anyList(),anyList(),any());
+        assertEquals("DELEGATE",engine.orchestrate("owner","c","task","yo, sprawdź kurs USD",brain).action());verify(provider).toolChat(any(),anyList(),anyList(),any());
     }
     @Test void routingDiagnosticsReport8192SlotMinusReserveInsteadOfUnlimitedBudget(){
         var engine=engine();var control=mock(InferenceControl.class,CALLS_REAL_METHODS);when(control.selection()).thenReturn(new InferenceControl.Selection("cfg","fake","fake-model",Map.of("contextSize",24576,"parallelSlots",3,"maxOutputTokens",2048)));org.springframework.test.util.ReflectionTestUtils.setField(engine,"inference",control);

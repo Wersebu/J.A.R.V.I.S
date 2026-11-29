@@ -45,7 +45,11 @@ class InformationContextPipelineTest extends MultiEngineCognitivePipelineTest {
    List<String> families=caseId==4?List.of("weather","exchange","gmail"):List.of(family);
    doAnswer(i->{modelCalls.incrementAndGet();List<ModelMessage> messages=i.getArgument(1);List<NativeToolDefinition> offered=i.getArgument(2);maxContext.accumulateAndGet(ModelContextBudget.total(messages,offered),Math::max);
 
-    return new ModelResponse(json.writeValueAsString(Map.of("action","TOOLS","answer","","families",families,"operations",firstCalls.stream().map(ModelToolCall::name).toList())),"",List.of(),"stop",new ModelUsage(100,20,120));
+    Map<String,Object> schema=i.getArgument(3);
+    boolean routing=((Map<?,?>)schema.getOrDefault("properties",Map.of())).containsKey("deliverables");
+    String body=routing?json.writeValueAsString(Map.of("action","TOOLS","answer","","families",families,"operations",firstCalls.stream().map(ModelToolCall::name).toList())):json.writeValueAsString(Map.of("action","DIRECT","answer",answer(caseId)));
+    ((java.util.function.Consumer<ModelStreamEvent>)i.getArgument(5)).accept(ModelStreamEvent.content(body));
+    return new ModelResponse(body,"",List.of(),"stop",new ModelUsage(100,20,120));
    }).when(active).streamChat(any(),anyList(),anyList(),anyMap(),any(),any());
    doAnswer(i->{List<NativeToolDefinition> offered=i.getArgument(2);if(offered.stream().anyMatch(t->t.name().equals("conversation__title")))return new ModelResponse("Information lookup","",List.of(),"stop",new ModelUsage(10,5,15));
     modelCalls.incrementAndGet();List<ModelMessage> messages=i.getArgument(1);int occupancy=ModelContextBudget.total(messages,offered);maxContext.accumulateAndGet(occupancy,Math::max);assertThat(occupancy).isLessThan(8192-1024);
@@ -53,18 +57,25 @@ class InformationContextPipelineTest extends MultiEngineCognitivePipelineTest {
     assertThat(pending).isEmpty();
     long toolCount=messages.stream().filter(m->m.role().equals("tool")).count();int round=toolRounds.getAndIncrement();int wanted=caseId==6?3:caseId==7?12:1;
     if(toolCount==0||round<wanted-1)return new ModelResponse("","",calls(caseId,round+1),"tool_calls",new ModelUsage(occupancy,20,occupancy+20));
-    String answer=caseId==2?"Kurs referencyjny NBP: USD/PLN 3,91, data publikacji 2026-11-27.":caseId==3?"Sprawdziłem pięć ostatnich wiadomości: Project update 0, 1, 2, 3, 4.":caseId==4?"Warszawa: 8 C. USD/PLN 3,91 (NBP, 2026-11-27). Pięć wiadomości: Project update 0, 1, 2, 3, 4.":caseId>=5?"Weryfikacja źródeł: wynik 42. Źródło: https://example.org/evidence.":"Warszawa: 8 C obecnie, jutro do 9 C. Źródło: Open-Meteo.";
+    String answer=answer(caseId);
     return new ModelResponse(answer,"",List.of(),"stop",new ModelUsage(occupancy,60,occupancy+60));
    }).when(active).toolChat(any(),anyList(),anyList(),any());
    clearInvocations(inactive);long started=System.nanoTime();String conversation=engine+"-"+(caseId<2?"weather-followup":"information-"+caseId);
    if(caseId==7)com.jarvis.common.auth.CurrentUserContext.runAs("engine-test",()->{for(int n=0;n<40;n++)conversationMemory.addMessage(conversation,com.jarvis.common.memory.ConversationMessage.chat(conversation,"old-"+n,com.jarvis.common.memory.MessageRole.ASSISTANT,"Earlier sourced result "+n+" "+"reference data ".repeat(400),java.time.Instant.now()));});
    var result=request(queries[scenario],conversation);long ms=(System.nanoTime()-started)/1000000;
-   assertThat(result.response()).doesNotContain("CONTEXT_BUDGET_EXCEEDED","tury modelu","Wykonano:");assertThat(result.response()).contains(caseId==2?"3,91":caseId==3?"Project update":caseId==4?"USD/PLN":caseId>=5?"42":"Warszawa");
-   verify(inactive,never()).streamChat(any(),anyList(),anyList(),anyMap(),any(),any());assertThat(tasks.list("engine-test")).isEmpty();
+   assertThat(result.response()).contains("Przyjęto");String task=String.valueOf(result.metadata().get("delegatedTaskId"));assertThat(task).isNotEqualTo("null");
+   String delivery="task-group/"+tasks.info("engine-test",task).get("groupId");
+   var delivered=new java.util.concurrent.atomic.AtomicBoolean();long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+   while(!delivered.get()&&System.nanoTime()<deadline){com.jarvis.common.auth.CurrentUserContext.runAs("engine-test",()->delivered.set(conversationMemory.getMessages(conversation).stream().anyMatch(m->m.requestId().equals(delivery)&&m.content().equals(answer(caseId)))));if(!delivered.get())Thread.sleep(10);}
+   assertThat(delivered.get()).as("Result must arrive automatically in the source conversation").isTrue();
+   assertThat(tasks.get("engine-test",task).state()).isEqualTo("COMPLETED");
+   assertThat(tasks.get("engine-test",task).result()).isEqualTo(answer(caseId));
+   verify(inactive,never()).streamChat(any(),anyList(),anyList(),anyMap(),any(),any());
    measurements.add(Map.of("engine",engine,"query",queries[scenario],"modelCalls",modelCalls.get(),"elapsedMs",ms,"maximumEstimatedContextTokens",maxContext.get(),"contextPerSlot",8192,"sourceMode","CONTROLLED_FIXTURES","modelMode","SCRIPTED_NOT_REAL_MODEL_QUALITY"));
   }
   Path target=Path.of(System.getProperty("maven.multiModuleProjectDirectory",".")).resolve("information-pipeline-results.json");Files.createDirectories(target.toAbsolutePath().getParent());Files.writeString(target,json.writerWithDefaultPrettyPrinter().writeValueAsString(measurements));
  }
+ String answer(int caseId){return caseId==2?"Kurs referencyjny NBP: USD/PLN 3,91, data publikacji 2026-11-27.":caseId==3?"Sprawdziłem pięć ostatnich wiadomości: Project update 0, 1, 2, 3, 4.":caseId==4?"Warszawa: 8 C. USD/PLN 3,91 (NBP, 2026-11-27). Pięć wiadomości: Project update 0, 1, 2, 3, 4.":caseId>=5?"Weryfikacja źródeł: wynik 42. Źródło: https://example.org/evidence.":"Warszawa: 8 C obecnie, jutro do 9 C. Źródło: Open-Meteo.";}
  List<ModelToolCall> calls(int which,int round){var out=new ArrayList<ModelToolCall>();
   if(which==0||which==1||which==4)out.add(new ModelToolCall("weather-"+round,"weather__get",which==1?Map.of("location","Warszawa","mode","daily","date","tomorrow","days",1):Map.of("location","Warszawa")));
   if(which==2||which==4)out.add(new ModelToolCall("exchange-"+round,"exchange__rate",Map.of("currency","USD")));

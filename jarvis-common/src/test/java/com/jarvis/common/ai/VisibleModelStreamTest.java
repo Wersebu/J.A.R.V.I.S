@@ -8,6 +8,24 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.*;
 
 class VisibleModelStreamTest {
+    @Test void toolArgumentJsonIsNeverReleasedAsVisibleAnswer(){
+        var visible=new ArrayList<String>();var fake=provider("DIRECT");
+        AIProvider payload=new AIProvider(){
+            public String provider(){return "test";}public boolean supportsStreamingChat(){return true;}
+            public ChatResponse chat(Brain b,String p){throw new UnsupportedOperationException();}
+            public void stream(String c,Brain b,String p,ChatEventSink sink){throw new UnsupportedOperationException();}
+            public ModelResponse streamChat(Brain b,List<ModelMessage> m,List<NativeToolDefinition> t,Map<String,Object> schema,AIJobType job,Consumer<ModelStreamEvent> sink){
+                try{String answer=new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of("name","gmail__search","arguments",Map.of("query","from:PMT","limit",5)));
+                    String body=new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of("action","DIRECT","answer",answer));
+                    for(int i=0;i<body.length();i++)sink.accept(ModelStreamEvent.content(body.substring(i,i+1)));
+                    return new ModelResponse(body,"",List.of(),"stop",new ModelUsage(10,5,15));
+                }catch(Exception e){throw new RuntimeException(e);}
+            }
+        };
+        assertThrows(AIProviderException.class,()->VisibleModelStream.conversation(payload,new Brain(BrainType.FAST,"test","m",""),List.of(ModelMessage.user("Sprawdź 5 ostatnich maili od PMT")),AIJobType.CHAT,visible::add,true));
+        assertTrue(visible.isEmpty());
+    }
+
     @Test void toolOnlyCapabilityUsesBufferedEnvelopeWithoutReleasingArguments(){
         var visible=new ArrayList<String>();
         var result=VisibleModelStream.generate(provider("ANSWER"),new Brain(BrainType.FAST,"test","test",""),List.of(),AIJobType.CHAT,visible::add,m->{},false);

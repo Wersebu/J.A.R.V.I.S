@@ -15,8 +15,9 @@ public class AutonomousOrchestrationStage implements PipelineStage {
     public String name(){return "AutonomousOrchestrationStage";}
     public PipelineContext execute(PipelineContext context){
         if(TaskExecutionContext.current()!=null)return context;
-        // Attachment/workspace execution retains its existing context-bearing pipeline.
-        if(!context.request().attachments().isEmpty()||!context.images().isEmpty()||!context.request().activeCodingWorkspaceId().isBlank()||!context.request().workingDirectory().isBlank())return context;
+        // Binary attachment execution retains its existing context-bearing pipeline.
+        // Workspace metadata alone must not disable semantic delegation of unrelated external tasks.
+        if(!context.request().attachments().isEmpty()||!context.images().isEmpty())return context;
         var orchestrator=orchestrators.getIfAvailable();if(orchestrator==null)return context;
         var references=planningContext(context);
         AutonomousOrchestration.Outcome outcome;
@@ -30,7 +31,10 @@ public class AutonomousOrchestrationStage implements PipelineStage {
         if(outcome.action().equals("LEGACY"))return context;
         var next=context.withMetadata("orchestrationReferences",references).withMetadata("semanticOrchestration",true).withMetadata("orchestrationAction",outcome.action());
         if(outcome.action().equals("DIRECT"))return next.withMetadata("semanticConversationOnly",true);
-        if(outcome.action().equals("DELEGATE"))return next.withResponse(outcome.answer(),null);
+        if(outcome.action().equals("DELEGATE")){
+            if(outcome.rootTaskId()==null||outcome.rootTaskId().isBlank())throw new IllegalStateException("Cannot acknowledge delegation without an admitted taskId");
+            return next.withMetadata("delegatedTaskId",outcome.rootTaskId()).withResponse(outcome.answer(),null);
+        }
         next=next.withMetadata("nativeSystemPrompt",context.metadata().getOrDefault("conversationSystemPrompt",context.metadata().getOrDefault("nativeSystemPrompt",context.prompt())));
         var toolContext=new java.util.LinkedHashMap<String,Object>();toolContext.put("semanticOrchestration",true);toolContext.put("executionMode",outcome.action());toolContext.put("workflowTools",outcome.tools());if(outcome.firstResponse()!=null)toolContext.put("firstModelResponse",outcome.firstResponse());
         return next.withMetadata("mainModelAction",MainModelActionType.TOOL_REQUEST.name()).withMetadata("toolGoal",context.request().message())
@@ -45,6 +49,11 @@ public class AutonomousOrchestrationStage implements PipelineStage {
             if(message.requestId().startsWith("task-result/")||message.requestId().startsWith("task-group/"))results.add(reference);else history.add(reference);
         }
         String memory=context.memoryContext().context();var memories=memory.isBlank()?java.util.List.<AutonomousOrchestration.Reference>of():java.util.List.of(new AutonomousOrchestration.Reference("memory","REFERENCE","",memory.substring(0,Math.min(600,memory.length()))));
-        return new AutonomousOrchestration.Context(context.request().message(),history,memories,results,java.util.List.of(),String.valueOf(context.metadata().getOrDefault("conversationSystemPrompt",context.metadata().getOrDefault("nativeSystemPrompt",context.prompt()))));
+        var environment=new java.util.ArrayList<AutonomousOrchestration.Reference>();
+        if(!context.request().workingDirectory().isBlank()||!context.request().activeCodingWorkspaceId().isBlank())try{
+            String data=new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of("workingDirectory",context.request().workingDirectory(),"activeCodingWorkspaceId",context.request().activeCodingWorkspaceId(),"activeCodingWorkspaceName",context.request().activeCodingWorkspaceName(),"activeCodingWorkspaceHost",context.request().activeCodingWorkspaceHost()));
+            environment.add(new AutonomousOrchestration.Reference("current-request-environment","CONTEXT",context.requestId(),data));
+        }catch(com.fasterxml.jackson.core.JsonProcessingException failure){throw new IllegalStateException("Cannot preserve execution context",failure);}
+        return new AutonomousOrchestration.Context(context.request().message(),history,memories,results,environment,String.valueOf(context.metadata().getOrDefault("conversationSystemPrompt",context.metadata().getOrDefault("nativeSystemPrompt",context.prompt()))));
     }
 }

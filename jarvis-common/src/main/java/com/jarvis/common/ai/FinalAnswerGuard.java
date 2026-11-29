@@ -12,6 +12,7 @@ public final class FinalAnswerGuard {
   JsonNode value;try{value=JSON.readTree(text);}catch(Exception ignored){return false;}
   if(value==null||!value.isObject()||value.isEmpty())return false;
   if(value.has("tool_calls")||value.has("function")&&value.path("function").has("arguments"))return true;
+  for(String key:List.of("name","tool","toolName"))if(value.path(key).isTextual()&&value.path(key).asText().contains("__")&&(value.has("arguments")||value.has("parameters")))return true;
   Set<String> keys=new HashSet<>();value.fieldNames().forEachRemaining(keys::add);
   for(var tool:tools){Object properties=tool.parameters().get("properties");if(!(properties instanceof Map<?,?> fields)||!fields.keySet().containsAll(keys))continue;
    Object required=tool.parameters().get("required");if(required instanceof List<?> names&&!names.isEmpty()&&keys.containsAll(names))return true;

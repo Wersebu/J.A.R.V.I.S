@@ -724,8 +724,8 @@ public class NativeToolLoopService {
 
         for (int step = 1; step <= maxCalls && (optionalMaxTurns <= 0 || step <= optionalMaxTurns); step++) {
             var executionScope=com.jarvis.common.companion.AgentScope.current();
-            if(executionScope!=null&&executionScope.replaySafe()&&results.stream().noneMatch(ToolResult::success)){
-                var external=definitions.stream().map(NativeToolDefinition::name).filter(n->!n.startsWith("output__")&&!n.startsWith("companion__")).toList();
+            if(executionScope!=null&&executionScope.replaySafe()&&results.stream().noneMatch(r->r.success()&&!Set.of("plan","taskplan","output","companion").contains(r.tool()))){
+                var external=definitions.stream().map(NativeToolDefinition::name).filter(n->!n.startsWith("output__")&&!n.startsWith("companion__")&&!n.startsWith("plan__")&&!n.startsWith("taskplan__")).toList();
                 boolean exhausted=!external.isEmpty()&&external.stream().allMatch(name->{
                     var failures=steps.stream().map(ToolRuntimeStep::result).filter(java.util.Objects::nonNull).filter(r->!r.success()&&(r.tool()+"__"+r.operation()).equalsIgnoreCase(name)).toList();
                     return failures.size()>=2||failures.stream().anyMatch(r->Set.of("INTEGRATION_UNAVAILABLE","AUTHENTICATION_REQUIRED","MISSING_CREDENTIALS").contains(r.errorCode()));
