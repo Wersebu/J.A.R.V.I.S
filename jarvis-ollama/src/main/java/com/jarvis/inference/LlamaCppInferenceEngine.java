@@ -43,7 +43,8 @@ public class LlamaCppInferenceEngine implements AIProvider {
   try(var residency=gate.enter(provider())){
    var selected=manager.selection();if(!selected.model().equals(brain.model())||!brain.configurationId().isEmpty()&&!selected.configurationId().equals(brain.configurationId()))throw new AIProviderException("STALE_CONFIGURATION: model changed; task was not reassigned");
    manager.validateCapabilities(messages,tools,schema);
-   if(budgets!=null){var prepared=budgets.prepareWithSchema(brain,job,messages,tools,schema);messages=prepared.messages();tools=prepared.tools();}
+   int preparedOutput=0;
+   if(budgets!=null){var prepared=budgets.prepareWithSchema(brain,job,messages,tools,schema);messages=prepared.messages();tools=prepared.tools();preparedOutput=prepared.outputBudget();}
    if(gateway==null&&!fallbackSlots.tryAcquire(30,TimeUnit.SECONDS))throw new AIProviderException("ENGINE_BUSY");
    try(var admission=gateway==null?null:gateway.acquire(job,"llamacpp");var deadline=new InferenceDeadline()){
     var p=selected.parameters();Map<String,Object> body=new LinkedHashMap<>();body.put("model",brain.model());body.put("stream",true);body.put("stream_options",Map.of("include_usage",true));
@@ -52,14 +53,14 @@ public class LlamaCppInferenceEngine implements AIProvider {
     if(!schema.isEmpty())body.put("response_format",Map.of("type","json_schema","json_schema",Map.of("name","response","strict",true,"schema",schema)));
     Map<String,String> mapping=Map.of("maxOutputTokens","max_tokens","temperature","temperature","topP","top_p","topK","top_k","repeatPenalty","repeat_penalty","seed","seed","reasoningEffort","reasoning_effort");
     mapping.forEach((k,v)->{if(p.containsKey(k))body.put(v,p.get(k));});
-    int outputReserve=budgets instanceof com.jarvis.ollama.ContextBudgetService policy?policy.outputReserve(job):((Number)p.getOrDefault("maxOutputTokens",1024)).intValue();
+    int outputReserve=preparedOutput>0?preparedOutput:budgets instanceof com.jarvis.ollama.ContextBudgetService policy?policy.outputReserve(job):((Number)p.getOrDefault("maxOutputTokens",1024)).intValue();
     body.put("max_tokens",outputReserve);
     int perSlot=manager.contextPerRequest(selected);if(perSlot<1)perSlot=((Number)p.getOrDefault("contextSize",4096)).intValue()/((Number)p.getOrDefault("parallelSlots",1)).intValue();
 
     // Count text and schemas separately from base64 image transport. Reserve output includes reasoning tokens.
     long promptBytes=0;for(var m:messages)promptBytes+=m.content().getBytes(java.nio.charset.StandardCharsets.UTF_8).length+mapper.writeValueAsBytes(m.toolCalls()).length+128;
     promptBytes+=mapper.writeValueAsBytes(tools).length+mapper.writeValueAsBytes(schema).length;
-    long estimated=com.jarvis.common.ai.ModelContextBudget.total(messages,tools)+com.jarvis.common.ai.ModelContextBudget.serialized(schema)+256;
+    long estimated=com.jarvis.common.ai.ModelContextBudget.total(messages,tools)+(schema.isEmpty()?0:com.jarvis.common.ai.ModelContextBudget.serialized(schema))+256;
     org.slf4j.LoggerFactory.getLogger(getClass()).info("CONTEXT_REQUEST stage={} engine=llamacpp model={} slotLimit={} outputReserve={} protocolReserve=256 responseSchemaTokens={} estimatedTokens={} promptBytes={} components={}",InferenceProfileContext.current(),brain.model(),perSlot,outputReserve,ModelContextBudget.serialized(schema),estimated,promptBytes,ModelContextBudget.occupancy(messages,tools,perSlot-outputReserve-256));
     if(estimated+outputReserve>perSlot)throw new AIProviderException("CONTEXT_BUDGET_EXCEEDED: mandatory request exceeds per-slot context");
     Duration timeout=Duration.ofSeconds(((Number)p.getOrDefault("timeoutSeconds",120)).longValue());

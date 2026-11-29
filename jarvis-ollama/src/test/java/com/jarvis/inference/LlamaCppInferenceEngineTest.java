@@ -45,4 +45,13 @@ class LlamaCppInferenceEngineTest {
   status=400;response="{\"error\":{\"code\":400,\"type\":\"exceed_context_size_error\",\"n_ctx\":8192,\"message\":\"context overflow: SECRET_REQUEST\"}}";
   assertThatThrownBy(()->engine.chat(brain,"private current request")).hasMessageContaining("BACKEND_HTTP_400").hasMessageContaining("8192").hasMessageNotContaining("SECRET_REQUEST");assertThat(calls).hasValue(1);
  }
+ @Test void sendsAdaptiveOutputLimitAndRestoresConfiguredLimitForNextRequest(){
+  when(manager.selection()).thenReturn(new InferenceControl.Selection("config-1","llamacpp","m.gguf",Map.of("contextSize",24576,"parallelSlots",3,"maxOutputTokens",2048)));when(manager.contextPerRequest(any())).thenReturn(8192);
+  org.springframework.beans.factory.ObjectProvider<InferenceControl> controls=mock(org.springframework.beans.factory.ObjectProvider.class);when(controls.getIfAvailable()).thenReturn(manager);
+  var budgets=new com.jarvis.ollama.ContextBudgetService(new com.jarvis.ollama.AiContextProperties(24576,2048,0),new com.jarvis.ollama.InferenceProfileRegistry(new org.springframework.mock.env.MockEnvironment()),null);budgets.engines(controls);engine.budgets(budgets);
+  var messages=List.of(ModelMessage.system("i".repeat(9919)+"s".repeat(8237)+"g".repeat(128)),ModelMessage.system("p".repeat(247)),ModelMessage.user("yo"),ModelMessage.system("e".repeat(181)));
+  var tool=new NativeToolDefinition("conversation__answer","Deliver the final answer only",Map.of("type","object","properties",Map.of("answer",Map.of("type","string")),"required",List.of("answer"),"additionalProperties",false));
+  assertThat(engine.toolChat(brain,messages,List.of(tool),AIJobType.CHAT).content()).isEqualTo("hello");assertThat(request.get().path("max_tokens").asInt()).isEqualTo(1240);assertThat(request.get().path("messages").get(0).path("content").asText()).isEqualTo(messages.getFirst().content());
+  engine.chat(brain,"Next message");assertThat(request.get().path("max_tokens").asInt()).isEqualTo(2048);assertThat(calls).hasValue(2);
+ }
 }

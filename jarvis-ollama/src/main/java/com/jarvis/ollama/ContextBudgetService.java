@@ -72,7 +72,8 @@ public class ContextBudgetService implements InferenceContextPolicy {
     }
     public int physicalContext(){return profiles==null?properties.contextWindow():profiles.physicalContext();}
     public Plan currentPlan() { return current.get(); }
-    @Override public Selection prepare(Brain brain,AIJobType type,List<ModelMessage> messages,List<NativeToolDefinition> tools){
+    @Override public Selection prepare(Brain brain,AIJobType type,List<ModelMessage> messages,List<NativeToolDefinition> tools){return prepareReserved(brain,type,messages,tools,0);}
+    private Selection prepareReserved(Brain brain,AIJobType type,List<ModelMessage> messages,List<NativeToolDefinition> tools,int schemaTokens){
         if(brain.provider().equals("llamacpp")){int budget=alternateBudget(type);tools=compactTools(messages,tools,budget);var chosen=new ArrayList<NativeToolDefinition>();int used=0;
             if(ModelContextBudget.serialized(tools)<=budget/3)chosen.addAll(tools);else{
                 String query=messages.stream().filter(m->m.role().equals("user")).reduce((a,b)->b).map(ModelMessage::content).orElse("").toLowerCase(Locale.ROOT);
@@ -81,21 +82,38 @@ public class ContextBudgetService implements InferenceContextPolicy {
                 for(var tool:ordered){int size=ModelContextBudget.serialized(tool);if(used+size>budget/3)continue;chosen.add(tool);used+=size;if(chosen.size()>=16)break;}
             }
             org.slf4j.LoggerFactory.getLogger(getClass()).info("CONTEXT_BUDGET stage={} engine=llamacpp model={} inputLimit={} outputReserve={} protocolReserve=256 components={}",InferenceProfileContext.current(),brain.model(),budget,outputReserve(type),ModelContextBudget.occupancy(messages,chosen,budget));
-            return new Selection(fitMessages(messages,chosen,budget,InferenceProfileRegistry.Selection.EXTRACTIVE),List.copyOf(chosen),budget);}
-        try(var scope=open(brain,type)){var selected=selectTools(messages,tools);return new Selection(fitMessages(messages,selected),selected,current.get()==null?properties.maxInputTokens():current.get().input());}
+            return fitAdaptive(messages,List.copyOf(chosen),engines.getIfAvailable().contextPerRequest(activeSelection()),profiles==null?Integer.MAX_VALUE:profiles.resolve(type).inputTokens(),outputReserve(type),256,schemaTokens,profiles==null?InferenceProfileRegistry.Selection.EXTRACTIVE:profiles.resolve(type).selection());}
+        try(var scope=open(brain,type)){var selected=selectTools(messages,tools);var p=current.get();if(p==null)return new Selection(fitMessages(messages,selected),selected,properties.maxInputTokens());return fitAdaptive(messages,selected,p.physical(),p.profile().inputTokens(),p.output(),p.margin(),schemaTokens,p.profile().selection());}
     }
     @Override public Selection prepareWithSchema(Brain brain,AIJobType type,List<ModelMessage> messages,List<NativeToolDefinition> tools,Map<String,Object> schema){
-        var selected=prepare(brain,type,messages,tools);int reserve=schema==null||schema.isEmpty()?0:ModelContextBudget.serialized(schema);
-        int input=selected.inputBudget()-reserve;
-        var fit=fitMessages(selected.messages(),selected.tools(),input,profiles==null?InferenceProfileRegistry.Selection.EXTRACTIVE:profiles.resolve(type).selection());
-        return new Selection(fit,selected.tools(),input);
+        int reserve=schema==null||schema.isEmpty()?0:ModelContextBudget.serialized(schema);
+        return prepareReserved(brain,type,messages,tools,reserve);
+    }
+    /** Keep normal output when history compaction suffices; trade output only for mandatory input. */
+    private Selection fitAdaptive(List<ModelMessage> messages,List<NativeToolDefinition> tools,int physical,int profileInput,int requestedOutput,int margin,int schemaTokens,InferenceProfileRegistry.Selection mode){
+        int input=Math.min(profileInput,physical-requestedOutput-margin)-schemaTokens;
+        try{return new Selection(fitMessages(messages,tools,input,mode),tools,input,requestedOutput);}
+        catch(AIProviderException failure){
+            if(mode==InferenceProfileRegistry.Selection.STRICT||failure.getMessage()==null||!failure.getMessage().contains("CONTEXT_BUDGET_EXCEEDED"))throw failure;
+            int minimumOutput=Math.min(requestedOutput,512);
+            int maximumInput=Math.min(profileInput,physical-minimumOutput-margin)-schemaTokens;
+            if(maximumInput<=input)throw failure;
+            var fitted=fitMessages(messages,tools,maximumInput,mode);
+            int output=Math.min(requestedOutput,physical-margin-schemaTokens-cost(fitted,tools));
+            if(output<minimumOutput)throw failure;
+            int effectiveInput=Math.min(profileInput,physical-output-margin)-schemaTokens;
+            org.slf4j.LoggerFactory.getLogger(getClass()).info("CONTEXT_OUTPUT_ADAPTED stage={} slotLimit={} requestedOutput={} effectiveOutput={} minimumOutput={} schemaTokens={} protocolReserve={} components={}",InferenceProfileContext.current(),physical,requestedOutput,output,minimumOutput,schemaTokens,margin,ModelContextBudget.occupancy(fitted,tools,effectiveInput));
+            return new Selection(fitted,tools,effectiveInput,output);
+        }
     }
     public List<ModelMessage> fitMessages(List<ModelMessage> messages,List<NativeToolDefinition> tools,Map<String,Object> schema){
         if(current.get()==null)return messages;
         int reserve=schema==null||schema.isEmpty()?0:ModelContextBudget.serialized(schema);
         var p=current.get();
         org.slf4j.LoggerFactory.getLogger(getClass()).info("CONTEXT_BUDGET stage={} engine=ollama model={} slotLimit={} outputReserve={} protocolReserve={} responseSchemaTokens={} components={}",p.profile().id(),p.model(),p.physical(),p.output(),p.margin(),reserve,ModelContextBudget.occupancy(messages,tools,p.input()-reserve));
-        return fitMessages(messages,tools,p.input()-reserve,p.profile().selection());
+        var selected=fitAdaptive(messages,tools,p.physical(),p.profile().inputTokens(),p.output(),p.margin(),reserve,p.profile().selection());
+        current.set(new Plan(p.profile(),p.model(),p.physical(),p.modelMax(),selected.inputBudget()+reserve,selected.outputBudget(),p.margin()));
+        return selected.messages();
     }
     @Override public int inputBudget(Brain brain,AIJobType type){if(brain.provider().equals("llamacpp"))return alternateBudget(type);try(var scope=open(brain,type)){return current.get()==null?properties.maxInputTokens():current.get().input();}}
     public Boolean thinkingSupported(){var plan=current.get();return plan==null?null:metadata.resolve(plan.model()).capabilities().contains("thinking");}

@@ -55,4 +55,16 @@ class ContextBudgetServiceTest {
             assertThat(service.currentPlan().physical()).isEqualTo(8192);assertThat(service.currentPlan().output()).isEqualTo(2048);assertThat(service.currentPlan().input()).isEqualTo(5735);
         }
     }
+    @Test void ollamaAdaptiveReserveChangesNumPredictOnlyWithinRequestScope(){
+        var profiles=new InferenceProfileRegistry(new org.springframework.mock.env.MockEnvironment().withProperty("jarvis.inference.physical-context-window","8192"));
+        var metadata=org.mockito.Mockito.mock(ModelMetadataResolver.class);org.mockito.Mockito.when(metadata.resolve("model")).thenReturn(new ModelMetadataResolver.Metadata("model","digest",131072,0));
+        var service=new ContextBudgetService(new AiContextProperties(8192,2048,0),profiles,metadata);var brain=new com.jarvis.common.ai.Brain(com.jarvis.common.ai.BrainType.FAST,"ollama","model","");
+        var messages=java.util.List.of(com.jarvis.common.ai.ModelMessage.system("s".repeat(19000)),com.jarvis.common.ai.ModelMessage.user("yo"));
+        try(var scope=service.open(brain,com.jarvis.common.ai.AIJobType.CHAT)){
+            var fitted=service.fitMessages(messages,java.util.List.of(),java.util.Map.of("type","object"));assertThat(fitted).isEqualTo(messages);
+            int output=(Integer)service.ollamaOptions().get("num_predict");assertThat(output).isBetween(512,2047);assertThat(com.jarvis.common.ai.ModelContextBudget.total(fitted,java.util.List.of())+com.jarvis.common.ai.ModelContextBudget.serialized(java.util.Map.of("type","object"))+output+409).isEqualTo(8192);
+        }
+        assertThat(service.currentPlan()).isNull();
+        try(var scope=service.open(brain,com.jarvis.common.ai.AIJobType.CHAT)){assertThat(service.ollamaOptions()).containsEntry("num_predict",2048);}
+    }
 }

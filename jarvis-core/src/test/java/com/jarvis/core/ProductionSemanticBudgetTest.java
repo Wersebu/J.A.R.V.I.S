@@ -52,4 +52,28 @@ class ProductionSemanticBudgetTest {
   assertThat(InferenceProfileContext.call("main-conversation",()->budget.inputBudget(brain,AIJobType.MAIN_MODEL))).isEqualTo(5888);
   assertThatThrownBy(()->budget.prepare(brain,AIJobType.CHAT,List.of(ModelMessage.system("mandatory".repeat(4000)),ModelMessage.user("test")),List.of())).hasMessageContaining("CONTEXT_BUDGET_EXCEEDED");
  }
+ @Test void productionIncident6696TokensKeepsAllInstructionsAndAdaptsOnlyOutput(){
+  for(int slots:List.of(1,3)){
+   var control=mock(InferenceControl.class,CALLS_REAL_METHODS);when(control.selection()).thenReturn(new InferenceControl.Selection("incident","llamacpp","vision.gguf",Map.of("contextSize",8192*slots,"parallelSlots",slots,"maxOutputTokens",2048)));
+   ObjectProvider<InferenceControl> engines=mock(ObjectProvider.class);when(engines.getIfAvailable()).thenReturn(control);
+   var budget=new ContextBudgetService(new AiContextProperties(24576,2048,0),new InferenceProfileRegistry(new MockEnvironment()),null);budget.engines(engines);
+   var brain=new Brain(BrainType.FAST,"llamacpp","vision.gguf","");
+   var messages=List.of(ModelMessage.system("i".repeat(9919)+"s".repeat(8237)+"g".repeat(128)),ModelMessage.system("p".repeat(247)),ModelMessage.user("yo"),ModelMessage.system("e".repeat(181)));
+   var tool=new NativeToolDefinition("conversation__answer","Deliver the final answer only",Map.of("type","object","properties",Map.of("answer",Map.of("type","string")),"required",List.of("answer"),"additionalProperties",false));
+   assertThat(ModelContextBudget.total(messages,List.of(tool))).isEqualTo(6696);
+   var selected=InferenceProfileContext.call("main-conversation",()->budget.prepareWithSchema(brain,AIJobType.MAIN_MODEL,messages,List.of(tool),Map.of()));
+   assertThat(selected.messages()).isEqualTo(messages);assertThat(selected.tools()).containsExactly(tool);assertThat(selected.outputBudget()).isEqualTo(1240);
+   assertThat(ModelContextBudget.total(selected.messages(),selected.tools())+selected.outputBudget()+256).isEqualTo(8192);
+   var small=budget.prepare(brain,AIJobType.MAIN_MODEL,List.of(ModelMessage.system("Identity"),ModelMessage.user("Next request")),List.of());assertThat(small.outputBudget()).isEqualTo(2048);
+  }
+ }
+ @Test void actualProductionIdentityPlusLargeUserSettingsFitsWithoutInstructionTruncation()throws Exception{
+  var builder=builder();String identity=builder.buildConversationPrompt(new ChatRequest("c","yo"),KnowledgeContext.empty(),CognitiveMemoryContext.empty(),PromptContext.empty());
+  var control=mock(InferenceControl.class,CALLS_REAL_METHODS);when(control.selection()).thenReturn(new InferenceControl.Selection("profile","llamacpp","vision.gguf",Map.of("contextSize",24576,"parallelSlots",3,"maxOutputTokens",2048)));
+  ObjectProvider<InferenceControl> engines=mock(ObjectProvider.class);when(engines.getIfAvailable()).thenReturn(control);
+  var budget=new ContextBudgetService(new AiContextProperties(24576,2048,0),new InferenceProfileRegistry(new MockEnvironment()),null);budget.engines(engines);
+  var messages=List.of(ModelMessage.system(identity+"\nUSER SETTINGS\n"+"u".repeat(8237)),ModelMessage.user("yo"));
+  var result=budget.prepareWithSchema(new Brain(BrainType.FAST,"llamacpp","vision.gguf",""),AIJobType.MAIN_MODEL,messages,List.of(),Map.of("type","object"));
+  assertThat(result.messages()).isEqualTo(messages);assertThat(result.outputBudget()).isBetween(512,2047);assertThat(ModelContextBudget.total(result.messages(),result.tools())+ModelContextBudget.serialized(Map.of("type","object"))+result.outputBudget()+256).isLessThanOrEqualTo(8192);
+ }
 }
