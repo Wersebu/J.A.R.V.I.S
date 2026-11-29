@@ -341,7 +341,7 @@ public class DefaultPromptBuilder implements PromptBuilder {
                 Current date: %s
                 Current time: %s
 
-                """.formatted(systemPromptService.load(), LocalDate.now(clock), LocalTime.now(clock).format(TIME_FORMATTER));
+                """.formatted(com.jarvis.common.prompt.IdentityPromptPolicy.migrate(systemPromptService.load()), LocalDate.now(clock), LocalTime.now(clock).format(TIME_FORMATTER));
     }
 
     private String knowledgeBlock(KnowledgeContext knowledgeContext) {

@@ -102,6 +102,10 @@ class SemanticOrchestratorTest {
         var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"TOOLS\",\"answer\":\"\",\"families\":[\"fx\"]}"));
         var outcome=engine.orchestrate("owner","conversation","native","Sprawdź kurs USD",brain);assertEquals("TOOLS",outcome.action());assertNull(outcome.firstResponse());assertTrue(outcome.tools().contains("fx__quote"));
         var offered=org.mockito.ArgumentCaptor.forClass(List.class);verify(provider).toolChat(any(),anyList(),offered.capture(),any());assertEquals(1,offered.getValue().size());assertEquals("orchestration__decide",((NativeToolDefinition)offered.getValue().getFirst()).name());
+        var messages=org.mockito.ArgumentCaptor.forClass(List.class);verify(provider).toolChat(any(),messages.capture(),anyList(),any());
+        String contract=((ModelMessage)messages.getValue().getFirst()).content();
+        assertTrue(contract.contains("ACTIVE_RESPONSE_CONTRACT: routing-native"));
+        assertFalse(contract.contains("Return exactly one JSON object"));
     }
     @Test void emptyDirectAnswerIsValidClassification(){
         var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"DIRECT\",\"answer\":\"\",\"families\":[],\"deliverables\":[]}"));

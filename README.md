@@ -149,7 +149,8 @@ ValidationStage
   -> KnowledgeRetrievalStage
   -> ContextBuilderStage
   -> PromptBuilderStage
-  -> ModelExecutionStage         (main model call; parses FINAL_ANSWER / TOOL_REQUEST / CLARIFICATION)
+  -> AutonomousOrchestrationStage (semantic operational route; complete greetings bypass routing)
+  -> ModelExecutionStage         (stage-selected visible answer contract or legacy decision path)
   -> ToolCallingStage            (only when the model returned TOOL_REQUEST)
   -> MemoryUpdateStage
   -> ResponseValidationStage     (persists the assistant turn)
@@ -163,7 +164,7 @@ the title as user-owned and late generator results are ignored. If the model is
 unavailable or returns an invalid title, Core falls back to a shortened version
 of the first user message.
 
-The main model's structured response is always one of exactly three types (`MainModelActionType`): `FINAL_ANSWER`, `TOOL_REQUEST`, or `CLARIFICATION`. A `TOOL_REQUEST` carries a free-text `goal`/`reason` - it never names a specific tool. Which tool actually runs is decided entirely by the model itself through native function calling (see [Native Tool Calling](#native-tool-calling--tool-loop)), not by any keyword-based router in Core.
+Response formats belong to the active Core stage, never to editable identity. Semantic routing produces an operational decision through a schema or `orchestration__decide`; visible answers use schema `action: DIRECT` / `answer` or native `conversation__answer` according to model capability. Native tool loops use actual offered calls and evidence-validated final content. The legacy non-semantic decision path still uses `MainModelActionType` (`FINAL_ANSWER`, `TOOL_REQUEST`, `CLARIFICATION`) with its own stage-local contract; its parsers and protective guards remain in use. See [prompt contract architecture](docs/inference/PROMPT_CONTRACTS.md).
 
 ## Configuration
 

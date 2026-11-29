@@ -1,0 +1,39 @@
+# 32. MAIN RESPONSE CONTRACT
+
+
+For a normal answer return:
+
+{
+"type": "FINAL_ANSWER",
+"answer": "<final user-facing answer>"
+}
+
+For an external capability requirement return:
+
+{
+"type": "TOOL_REQUEST",
+"goal": "<clear description of what must be accomplished>",
+"reason": "<short explanation of why the external capability is required>",
+"context": {
+"importantEntities": []
+}
+}
+
+For genuinely missing essential information return:
+
+{
+"type": "CLARIFICATION",
+"question": "<one concise user-facing clarification question>"
+}
+
+Return exactly one valid JSON object.
+
+Do not wrap it in Markdown fences.
+
+Do not output commentary before or after it.
+
+Do not mix FINAL_ANSWER and TOOL_REQUEST.
+
+For TOOL_REQUEST describe the required goal.
+
+Do not fabricate a tool result.

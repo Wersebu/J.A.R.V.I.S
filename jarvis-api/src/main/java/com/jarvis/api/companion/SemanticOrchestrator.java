@@ -123,14 +123,16 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
     }
     private JsonNode decide(String owner,String conversation,String requestId,AIProvider provider,Brain brain,List<ModelMessage> input,Map<String,Object> schema,boolean visible,java.util.function.Consumer<JsonNode> validate){
         var messages=new ArrayList<>(input);RuntimeException last=null;String rejected="";
-        messages.set(0,ModelMessage.system(messages.getFirst().content()+"\nReturn exactly one JSON object matching the supplied schema, with action before answer. This is an operational decision, not prose or an executable tool invocation."));
         for(int attempt=0;attempt<3;attempt++)try{
             boolean nativeRepair=attempt>0;
-            org.slf4j.LoggerFactory.getLogger(getClass()).info("SEMANTIC_PROMPT stage={} engine={} model={} attempt={} responseSchemaTokens={} components={}",visible?"SemanticOrchestrator.ROUTE":"SemanticOrchestrator.SCOPED_PLAN",brain.provider(),brain.model(),attempt+1,ModelContextBudget.serialized(schema),ModelContextBudget.occupancy(messages,List.of(),routingInputBudget(brain)));
+            boolean nativeCall=!provider.supportsStreamingChat()||nativeRepair||!structuredDecision(brain);
+            var requestMessages=new ArrayList<>(messages);
+            requestMessages.set(0,ModelMessage.system(messages.getFirst().content()+"\n"+ResponseGenerationContract.routing(nativeCall)));
+            org.slf4j.LoggerFactory.getLogger(getClass()).info("SEMANTIC_PROMPT stage={} engine={} model={} attempt={} responseSchemaTokens={} components={}",visible?"SemanticOrchestrator.ROUTE":"SemanticOrchestrator.SCOPED_PLAN",brain.provider(),brain.model(),attempt+1,ModelContextBudget.serialized(schema),ModelContextBudget.occupancy(requestMessages,List.of(),routingInputBudget(brain)));
             ModelResponse response=InferenceProfileContext.call("orchestration",()->{
-                if(!provider.supportsStreamingChat()||nativeRepair||!structuredDecision(brain)){var offered=new ArrayList<NativeToolDefinition>();if(visible&&!nativeRepair)offered.addAll(decisionDefinitions());offered.add(new NativeToolDefinition("orchestration__decide","Return the operational decision",schema));return provider.toolChat(brain,messages,offered,AIJobType.MAIN_MODEL);}
+                if(nativeCall){var offered=new ArrayList<NativeToolDefinition>();if(visible&&!nativeRepair)offered.addAll(decisionDefinitions());offered.add(new NativeToolDefinition("orchestration__decide","Return the operational decision",schema));return provider.toolChat(brain,requestMessages,offered,AIJobType.MAIN_MODEL);}
                 var decoder=new JsonAnswerStream(text->{});
-                return provider.streamChat(brain,messages,visible?decisionDefinitions():List.of(),schema,AIJobType.MAIN_MODEL,event->{if(event.type()==ModelStreamEvent.Type.CONTENT)decoder.accept(event.text());});
+                return provider.streamChat(brain,requestMessages,visible?decisionDefinitions():List.of(),schema,AIJobType.MAIN_MODEL,event->{if(event.type()==ModelStreamEvent.Type.CONTENT)decoder.accept(event.text());});
             });
             if(Set.of("length","max_tokens").contains(response.finishReason()))throw new IllegalArgumentException("Incomplete semantic decision");
             if(visible&&response.hasToolCalls()&&response.toolCalls().stream().noneMatch(call->call.name().equals("orchestration__decide"))){

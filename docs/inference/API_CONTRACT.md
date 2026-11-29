@@ -1,5 +1,7 @@
 # Kontrakt inference 1.9.0 — instrukcja dla Claude
 
+> Synchronizacja promptów 2026-11-29: [PROMPT_CONTRACTS.md](PROMPT_CONTRACTS.md). Tożsamość nie określa formatu transportowego. Kontrakty generowania dobiera Core per etap i możliwości modelu; publiczne REST/WS oraz wersja 1.9.0 pozostają bez zmian.
+
 > Hotfix 2026-11-28: rozszerzenia konfiguracji per model, slotów, diagnostyki tokenów i narzędzi opisuje CONTEXT_HOTFIX_FOR_CLAUDE.md (w SHARED: INFERENCE_CONTEXT_HOTFIX_FOR_CLAUDE.md). Kontrakt pozostaje 1.9.0.
 Data: 2026-11-27. Zmiana addytywna względem dostarczonego Core 1.8.0. Kod Windows nie został zmieniony. Core nadal obsługuje `/api/models`, `/api/models/active`, istniejące REST rozmów i oba WebSockety. Legacy POST /api/models/active zachowuje format odpowiedzi, wymaga aktywnego ADMIN i przechodzi przez ten sam transakcyjny manager, wybierając Ollamę. Nie omija blokady rezydencji. Starsze klienty ignorują nieznane pola i rodziny zdarzeń. Companion ogłasza wersję 1.9.0; wewnętrzna rewizja multipleksowania `/ws/jarvis` pozostaje 1.6.0.
 

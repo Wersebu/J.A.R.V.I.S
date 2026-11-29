@@ -15,7 +15,9 @@ public final class VisibleModelStream {
             String code=failure.getMessage()==null?"":failure.getMessage();
             boolean invalid=code.startsWith("Structured visible answer mismatch")||code.startsWith("Incomplete structured answer")||code.startsWith("INVALID_FINAL_ANSWER");
             if(attempt>=1||published[0]||!invalid)throw failure;
-            input.add(ModelMessage.system("The previous response envelope failed validation and was withheld. Regenerate the complete answer. For JSON use exactly action DIRECT and answer; no NONE or TOOLS action. For native output use only conversation__answer. No external tools were executed; do not claim execution."));
+            input.add(ModelMessage.system("The previous response envelope failed validation and was withheld. Regenerate the complete answer. "
+                    +(structured?"Use exactly JSON action DIRECT and answer.":"Use only the native conversation__answer call; no JSON response in content.")
+                    +" No external tools were executed; do not claim execution."));
         }
     }
     public static ModelResponse generate(AIProvider provider,Brain brain,List<ModelMessage> messages,AIJobType job,Consumer<String> sink){
@@ -29,7 +31,7 @@ public final class VisibleModelStream {
         if(!provider.supportsStreamingChat())return provider.toolChat(brain,messages,List.of(),job);
         var properties=new LinkedHashMap<String,Object>();properties.put("action",Map.of("type","string","enum",List.of("DIRECT","ANSWER")));properties.put("answer",Map.of("type","string"));
         var schema=Map.<String,Object>of("type","object","properties",properties,"required",List.of("action","answer"),"additionalProperties",false);
-        var input=new ArrayList<>(messages);input.add(ModelMessage.system("Return ONLY JSON matching the schema. Write action DIRECT FIRST, then the complete user-visible answer in answer. No private reasoning, technical arguments or wrappers inside answer."));
+        var input=new ArrayList<>(messages);input.add(ModelMessage.system(ResponseGenerationContract.visible(true)));
         long began=System.nanoTime();long[] first={-1,-1,-1};int[] chunks={0};
         var decoder=new JsonAnswerStream(text->{if(first[1]<0)first[1]=(System.nanoTime()-began)/1_000_000;sink.accept(text);if(first[2]<0)first[2]=(System.nanoTime()-began)/1_000_000;chunks[0]++;});
         var response=provider.streamChat(brain,input,List.of(),schema,job,event->{if(event.type()==ModelStreamEvent.Type.FIRST_TOKEN&&first[0]<0)first[0]=(System.nanoTime()-began)/1_000_000;if(event.type()==ModelStreamEvent.Type.CONTENT)decoder.accept(event.text());});
@@ -48,7 +50,7 @@ public final class VisibleModelStream {
     private static ModelResponse nativeAnswer(AIProvider provider,Brain brain,List<ModelMessage> messages,AIJobType job,Consumer<String> sink,Consumer<Map<String,Object>> metrics){
         String name="conversation__answer";
         var schema=Map.<String,Object>of("type","object","properties",Map.of("answer",Map.of("type","string")),"required",List.of("answer"),"additionalProperties",false);
-        var input=new ArrayList<>(messages);input.add(ModelMessage.system("Return the complete user-facing answer using conversation__answer. This is a response envelope, not an executable action. Do not return operational arguments or reasoning as answer."));
+        var input=new ArrayList<>(messages);input.add(ModelMessage.system(ResponseGenerationContract.visible(false)));
         long began=System.nanoTime();var response=provider.toolChat(brain,input,List.of(new NativeToolDefinition(name,"Deliver the final answer only",schema)),job);
         if(response.toolCalls().size()!=1||!response.toolCalls().getFirst().name().equals(name)||Set.of("length","max_tokens").contains(response.finishReason()))throw new AIProviderException("INVALID_FINAL_ANSWER: missing complete native response envelope");
         Object value=response.toolCalls().getFirst().arguments().get("answer");

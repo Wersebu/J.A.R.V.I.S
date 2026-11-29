@@ -22,6 +22,7 @@ public class FileSystemPromptService implements SystemPromptService {
     private static final Logger LOGGER = LoggerFactory.getLogger(FileSystemPromptService.class);
 
     private final Resource identityResource;
+    private volatile String loggedFingerprint = "";
 
     /**
      * Creates the file-backed system prompt service.
@@ -38,7 +39,17 @@ public class FileSystemPromptService implements SystemPromptService {
             if (!identityPath().toFile().exists()) {
                 return "";
             }
-            return Files.readString(identityPath(), StandardCharsets.UTF_8).trim();
+            String raw = Files.readString(identityPath(), StandardCharsets.UTF_8);
+            String identity = raw.trim();
+            String effective = com.jarvis.common.prompt.IdentityPromptPolicy.migrate(identity);
+            String fingerprint = fingerprint(raw);
+            if (!fingerprint.equals(loggedFingerprint)) {
+                boolean migrated = !identity.replace("\r\n", "\n").equals(effective);
+                LOGGER.info("IDENTITY_PROMPT path={} sha256={} originalChars={} effectiveChars={} legacyMigrated={} fileUnchanged=true policy=stage-contract-v2",
+                        identityPath(), fingerprint, identity.length(), effective.length(), migrated);
+                loggedFingerprint = fingerprint;
+            }
+            return effective;
         } catch (IOException exception) {
             LOGGER.error("[JARVIS] Failed to load system prompt from {}", identityResource, exception);
             throw new UncheckedIOException("Failed to load system prompt", exception);
@@ -65,5 +76,14 @@ public class FileSystemPromptService implements SystemPromptService {
 
     private Path identityPath() throws IOException {
         return identityResource.getFile().toPath().toAbsolutePath().normalize();
+    }
+
+    private static String fingerprint(String value) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
     }
 }

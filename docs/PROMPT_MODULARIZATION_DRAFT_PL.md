@@ -1,5 +1,6 @@
 # DRAFT — propozycja modularizacji `config/jarvis.md`
 
+> ARCHIWALNY DRAFT: techniczne kontrakty sekcji 31/32 zostały odłączone od tożsamości 2026-11-29; aktualny stan: [PROMPT_CONTRACTS.md](inference/PROMPT_CONTRACTS.md). Nie stosować poniższej mapy jako instrukcji formatu odpowiedzi.
 > To jest wyłącznie propozycja. Produkcyjny prompt **nie został zmieniony** i nie jest przełączany automatycznie.
 > Integracja vault działa z obecnym promptem; modularizacja to osobna zmiana, do wykonania po przejściu benchmarku odpowiedzi modelu.
 

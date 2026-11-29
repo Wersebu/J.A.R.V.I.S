@@ -15,7 +15,7 @@ final class ConversationPromptScope {
         "STORE AUDIT — DATASET ACCEPTANCE CHECK","STORE AUDIT — SECOND PASS AND VERIFY_DATASET","STORE AUDIT — LOAD PLANNING KNOWLEDGE",
         "STORE AUDIT — GEOLOCATION","STORE AUDIT — SCHEDULE PLANNING","STORE AUDIT — FINAL USER OUTPUT","STORE AUDIT — FAILURE AND RECOVERY",
         "STORE AUDIT — NON-NEGOTIABLE INVARIANTS","GRAPHIC DESIGN WORKFLOW","RESPONSE DECISION",
-        "MAIN RESPONSE CONTRACT","TOOL RESULT CONTINUATION");
+        "MAIN RESPONSE CONTRACT","RUNTIME CONTRACT AUTHORITY","EXTERNAL CAPABILITIES","TOOL RESULT CONTINUATION");
     static String withoutExecutionProcedures(String prompt){
         var headings=Pattern.compile("(?m)^# \\d+[a-z]?\\. ([^\r\n]+)").matcher(prompt);
         var result=new StringBuilder();int start=0;boolean keep=true;
