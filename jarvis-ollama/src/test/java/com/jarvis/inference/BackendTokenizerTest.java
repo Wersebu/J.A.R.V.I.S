@@ -18,6 +18,9 @@ class BackendTokenizerTest {
    assertTrue(tokenizer.count(Map.of("messages",List.of(Map.of("image_url","x")))).isEmpty());
    server.removeContext("/tokenize");
    assertTrue(tokenizer.count(Map.of("messages",List.of())).isEmpty());
+   var fallback=tokenizer.measure(Map.of("messages",List.of()));
+   assertEquals("UTF8_HEURISTIC_NOT_TOKENIZER",fallback.source());
+   assertEquals("TOKENIZER_HTTP_404",fallback.fallbackReason());assertFalse(fallback.measured());
   }finally{server.stop(0);}
  }
 }

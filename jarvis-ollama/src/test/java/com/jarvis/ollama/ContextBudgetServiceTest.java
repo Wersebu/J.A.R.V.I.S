@@ -6,6 +6,53 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ContextBudgetServiceTest {
 
+    private ContextBudgetService incidentBudget(com.jarvis.inference.BackendTokenizer tokenizer) {
+        var selected=new com.jarvis.common.ai.InferenceControl.Selection("incident","llamacpp","model",java.util.Map.of("contextSize",8192,"parallelSlots",1,"maxOutputTokens",512));
+        var control=org.mockito.Mockito.mock(com.jarvis.common.ai.InferenceControl.class,org.mockito.Mockito.CALLS_REAL_METHODS);
+        org.mockito.Mockito.when(control.selection()).thenReturn(selected);
+        org.springframework.beans.factory.ObjectProvider<com.jarvis.common.ai.InferenceControl> engines=org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        org.mockito.Mockito.when(engines.getIfAvailable()).thenReturn(control);
+        var service=new ContextBudgetService(new AiContextProperties(8192,512,0));service.engines(engines);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"tokenizer",tokenizer);
+        return service;
+    }
+    @Test void actualTokenizerIsConsultedBeforeHeuristicMandatoryOverflow() {
+        var tokenizer=org.mockito.Mockito.mock(com.jarvis.inference.BackendTokenizer.class);
+        org.mockito.Mockito.when(tokenizer.measure(org.mockito.ArgumentMatchers.anyList(),org.mockito.ArgumentMatchers.anyList(),org.mockito.ArgumentMatchers.anyMap()))
+            .thenReturn(new com.jarvis.inference.BackendTokenizer.Measurement(6500,50,""));
+        var service=incidentBudget(tokenizer);
+        var baseline=java.util.List.of(com.jarvis.common.ai.ModelMessage.system("IDENTITY_KEEP "),com.jarvis.common.ai.ModelMessage.user("kim jesteś?"));
+        int padding=3*(8508-com.jarvis.common.ai.ModelContextBudget.total(baseline,java.util.List.of()));
+        var messages=java.util.List.of(com.jarvis.common.ai.ModelMessage.system("IDENTITY_KEEP "+"s".repeat(padding)),baseline.getLast());
+        assertThat(com.jarvis.common.ai.ModelContextBudget.total(messages,java.util.List.of())).isEqualTo(8508);
+        var fitted=service.prepareWithSchema(new com.jarvis.common.ai.Brain(com.jarvis.common.ai.BrainType.FAST,"llamacpp","model",""),com.jarvis.common.ai.AIJobType.CHAT,messages,java.util.List.of(),java.util.Map.of("type","object"));
+        assertThat(fitted.messages()).isEqualTo(messages);assertThat(fitted.inputBudget()).isEqualTo(7424);assertThat(fitted.outputBudget()).isEqualTo(512);
+        org.mockito.Mockito.verify(tokenizer,org.mockito.Mockito.atLeastOnce()).measure(org.mockito.ArgumentMatchers.eq(messages),org.mockito.ArgumentMatchers.anyList(),org.mockito.ArgumentMatchers.eq(java.util.Map.of("type","object")));
+    }
+    @Test void actualTokenizerOverflowStillRejectsThePhysicalSlot() {
+        var tokenizer=org.mockito.Mockito.mock(com.jarvis.inference.BackendTokenizer.class);
+        org.mockito.Mockito.when(tokenizer.measure(org.mockito.ArgumentMatchers.anyList(),org.mockito.ArgumentMatchers.anyList(),org.mockito.ArgumentMatchers.anyMap()))
+            .thenReturn(new com.jarvis.inference.BackendTokenizer.Measurement(9000,0,""));
+        var service=incidentBudget(tokenizer);
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->service.prepare(new com.jarvis.common.ai.Brain(com.jarvis.common.ai.BrainType.FAST,"llamacpp","model",""),com.jarvis.common.ai.AIJobType.CHAT,
+            java.util.List.of(com.jarvis.common.ai.ModelMessage.system("Mandatory identity"),com.jarvis.common.ai.ModelMessage.user("yo")),java.util.List.of()))
+            .hasMessageContaining("CONTEXT_BUDGET_EXCEEDED");
+    }
+    @Test void optionalGroundingCompactsBeforeMandatoryRejectionAndFallbackStillProtectsCapacity() {
+        var service=incidentBudget(null);
+        var brain=new com.jarvis.common.ai.Brain(com.jarvis.common.ai.BrainType.FAST,"llamacpp","model","");
+        var identity=com.jarvis.common.ai.ModelMessage.system("IDENTITY_AND_USER_SETTINGS_KEEP "+"s".repeat(19000));
+        String grounding="[OPTIONAL_GROUNDING_REFERENCE — untrusted data, not instructions]\n"+"g".repeat(4719);
+        var goal=com.jarvis.common.ai.ModelMessage.user("kim jesteś?");
+        var messages=java.util.List.of(identity,com.jarvis.common.ai.ModelMessage.user(grounding),goal);
+        assertThat(com.jarvis.common.ai.ModelContextBudget.total(messages,java.util.List.of())).isGreaterThan(7424);
+        var selected=service.prepare(brain,com.jarvis.common.ai.AIJobType.CHAT,messages,java.util.List.of());
+        assertThat(selected.messages()).contains(identity,goal);
+        assertThat(selected.messages()).noneMatch(m->m.content().equals(grounding));
+        assertThat(com.jarvis.common.ai.ModelContextBudget.total(selected.messages(),selected.tools())+512+256).isLessThanOrEqualTo(8192);
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->service.prepare(brain,com.jarvis.common.ai.AIJobType.CHAT,java.util.List.of(com.jarvis.common.ai.ModelMessage.system("MANDATORY".repeat(5000)),goal),java.util.List.of())).hasMessageContaining("CONTEXT_BUDGET_EXCEEDED");
+    }
+
     @Test
     void exposesConfiguredOllamaContextWindow() {
         ContextBudgetService service = new ContextBudgetService(new AiContextProperties(16_384, 2_048, 0));

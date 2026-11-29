@@ -66,7 +66,9 @@ public class LlamaCppInferenceEngine implements AIProvider {
     promptBytes+=mapper.writeValueAsBytes(tools).length+mapper.writeValueAsBytes(schema).length;
     long estimated=com.jarvis.common.ai.ModelContextBudget.total(messages,tools)+(schema.isEmpty()?0:com.jarvis.common.ai.ModelContextBudget.serialized(schema))+256;
     org.slf4j.LoggerFactory.getLogger(getClass()).info("CONTEXT_REQUEST stage={} engine=llamacpp model={} slotLimit={} outputReserve={} protocolReserve=256 responseSchemaTokens={} estimatedTokens={} promptBytes={} components={}",InferenceProfileContext.current(),brain.model(),perSlot,outputReserve,ModelContextBudget.serialized(schema),estimated,promptBytes,ModelContextBudget.occupancy(messages,tools,perSlot-outputReserve-256));
-    if(tokenizer!=null){var count=tokenizer.count(body);if(count.isPresent())estimated=(long)count.getAsInt()+256+(schema.isEmpty()?0:com.jarvis.common.ai.ModelContextBudget.serialized(schema));}
+    var measurement=tokenizer==null?new BackendTokenizer.Measurement(null,0,"TOKENIZER_NOT_CONFIGURED"):tokenizer.measure(body);
+    if(measurement.measured())estimated=(long)measurement.totalTokens()+256;
+    org.slf4j.LoggerFactory.getLogger(getClass()).info("CONTEXT_REQUEST_MEASURED stage={} engine=llamacpp model={} inputTokens={} tokenizerPromptTokens={} tokenizerSchemaReserveTokens={} outputReserve={} slotLimit={} measurement={} fallbackReason={}",InferenceProfileContext.current(),brain.model(),estimated-256,measurement.promptTokens(),measurement.schemaReserveTokens(),outputReserve,perSlot,measurement.source(),measurement.fallbackReason().isBlank()?"none":measurement.fallbackReason());
     if(estimated+outputReserve>perSlot)throw new AIProviderException("CONTEXT_BUDGET_EXCEEDED: mandatory request exceeds per-slot context");
     Duration timeout=Duration.ofSeconds(((Number)p.getOrDefault("timeoutSeconds",120)).longValue());
     if(events!=null)events.publish(CognitiveEventType.EXECUTION_TRACE,"CONTEXT_OCCUPANCY","Model context budget",null,com.jarvis.common.ai.ModelContextBudget.occupancy(messages,tools,perSlot-outputReserve-256));

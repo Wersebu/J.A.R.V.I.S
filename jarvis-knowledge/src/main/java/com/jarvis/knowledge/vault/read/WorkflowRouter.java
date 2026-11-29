@@ -58,7 +58,7 @@ public class WorkflowRouter {
     static List<String> keywords(StoredDocument document) {
         List<String> words = new ArrayList<>();
         document.tags().forEach(tag -> words.addAll(words(tag)));
-        document.aliases().forEach(alias -> words.addAll(words(alias)));
+        // Aliases are phrases, never independent keywords ("jest" must not match "jesteś").
         words.addAll(words(document.title()));
         return words.stream().filter(word -> word.length() >= MIN_WORD).distinct().toList();
     }

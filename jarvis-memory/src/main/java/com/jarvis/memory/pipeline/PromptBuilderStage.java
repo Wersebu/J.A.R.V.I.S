@@ -80,6 +80,8 @@ public class PromptBuilderStage implements PipelineStage {
             prompt = prompt + "\n\n" + block;
             nativePrompt=nativePrompt+"\n\n"+block;
         }
+        var conversationMessages=promptBuilder.buildConversationMessages(context.request(),context.knowledgeContext(),context.memoryContext(),promptContext);
+        if(conversationMessages==null||conversationMessages.isEmpty())conversationMessages=java.util.List.of(com.jarvis.common.ai.ModelMessage.system(prompt));
         long durationMs = Duration.between(startedAt, Instant.now()).toMillis();
         LOGGER.info("[JARVIS] Prompt built characters={} estimatedTokens={} conversationMessages={} documents={}",
                 prompt.length(), com.jarvis.common.ai.ModelContextBudget.tokens(prompt), context.conversation().size(), context.knowledgeContext().sourceCount());
@@ -91,6 +93,7 @@ public class PromptBuilderStage implements PipelineStage {
         return context.withPromptContext(promptContext)
                 .withPrompt(prompt)
                 .withMetadata("nativeSystemPrompt",nativePrompt)
+                .withMetadata("conversationSystemMessages",conversationMessages)
                 .withMetadata("conversationSystemPrompt",promptBuilder.buildConversationPrompt(context.request(),context.knowledgeContext(),context.memoryContext(),promptContext))
                 .withMetadata("promptBuildTimeMs", durationMs)
                 .withMetadata("estimatedPromptTokens", com.jarvis.common.ai.ModelContextBudget.tokens(prompt))

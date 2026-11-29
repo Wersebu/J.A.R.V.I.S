@@ -34,7 +34,6 @@ public class KnowledgeRetrievalStage implements PipelineStage {
     private static final int PREVIOUS_TURNS = 2;
     /** A short follow-up that names nothing itself ("wznów", "zatrzymaj") stays on the workflow routed this recently. */
     private static final java.time.Duration TOPIC_MEMORY = java.time.Duration.ofMinutes(10);
-    private static final int TOPIC_FOLLOW_UP_WORDS = 10;
 
     private record Routed(WorkflowCandidate workflow, java.time.Instant at) {
     }
@@ -68,7 +67,8 @@ public class KnowledgeRetrievalStage implements PipelineStage {
             return context.withRetrievalResult(new RetrievalResult(message, 0, 0, List.of()));
         }
         long started = System.nanoTime();
-        String query = routingQuery(message, context.conversation());
+        boolean continuation = isContinuation(message);
+        String query = continuation ? routingQuery(message, context.conversation()) : message;
         // Only the message itself makes a direct match. A match that needed the previous turns is the conversation's
         // topic: "teraz git :D" after music talk is chat, and the model must stay free to just answer it.
         Optional<WorkflowCandidate> workflow = router.route(message);
@@ -80,12 +80,13 @@ public class KnowledgeRetrievalStage implements PipelineStage {
         String conversation = context.conversationId() == null ? "" : context.conversationId();
         if (workflow.isPresent()) {
             lastRouted.put(conversation, new Routed(workflow.get(), java.time.Instant.now()));
-        } else if (message.split("\\s+").length <= TOPIC_FOLLOW_UP_WORDS && lastRouted.get(conversation) instanceof Routed last
+        } else if (continuation && lastRouted.get(conversation) instanceof Routed last
                 && last.at().isAfter(java.time.Instant.now().minus(TOPIC_MEMORY))) {
             workflow = Optional.of(last.workflow());
             reason = "topic";
             lastRouted.put(conversation, new Routed(last.workflow(), java.time.Instant.now()));
         }
+        if (workflow.isEmpty()) lastRouted.remove(conversation);
         long elapsedMs = (System.nanoTime() - started) / 1_000_000;
         LOGGER.info("[KNOWLEDGE_PRELOAD] requestId={} query=\"{}\" workflow={} reason={} elapsedMs={}", context.requestId(), query,
                 workflow.map(WorkflowCandidate::path).orElse("-"), reason, elapsedMs);
@@ -94,6 +95,13 @@ public class KnowledgeRetrievalStage implements PipelineStage {
         // "topic" means the message itself named nothing: later stages keep the model's own routing decision.
         return context.withRetrievalResult(new RetrievalResult(query, elapsedMs, documents.size(), documents))
                 .withMetadata("workflowRouting", reason);
+    }
+
+    private static boolean isContinuation(String message) {
+        String text=java.text.Normalizer.normalize(message.toLowerCase(java.util.Locale.ROOT),java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}","").replace('ł','l').replaceAll("[^a-z0-9 ]"," ").strip().replaceAll("\\s+"," ");
+        return text.matches("(?:dalej|kontynuuj|kontynuuj prosze|next|wznow|zatrzymaj|pauza|ponow|jeszcze raz|tak|nie)")
+                || text.matches("(?:otworz|pokaz|sprawdz|przeczytaj|rozpakuj|wypakuj|zapisz|usun|przenies) (?:to|go|je|ten|tego|ta|te)(?: .*)?" );
     }
 
     private static String routingQuery(String message, List<ConversationMessage> conversation) {

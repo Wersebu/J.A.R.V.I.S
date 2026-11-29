@@ -63,7 +63,7 @@ class KnowledgeRetrievalStageTest {
     }
 
     @Test
-    void shortFollowUpKeepsTheConversationsRecentWorkflowButALongerOtherTopicDoesNot() {
+    void onlyReferentialFollowUpsKeepTheRecentWorkflow() {
         WorkflowRouter router = new WorkflowRouter(null) {
             @Override
             public Optional<WorkflowCandidate> route(String query) {
@@ -75,11 +75,27 @@ class KnowledgeRetrievalStageTest {
 
         assertThat(paths(stage.execute(context("odpal coś na spotify")))).containsExactly("workflows/Spotify.md");
         assertThat(paths(stage.execute(context("wznów")))).containsExactly("workflows/Spotify.md");
-        assertThat(paths(stage.execute(context("jebnij basem!")))).containsExactly("workflows/Spotify.md");
-        assertThat(paths(stage.execute(context("nie no chciałem kici kici wrona")))).containsExactly("workflows/Spotify.md");
-        assertThat(stage.execute(context("nie no chciałem kici kici wrona")).metadata()).containsEntry("workflowRouting", "topic");
+        assertThat(paths(stage.execute(context("halo?")))).isEmpty();
+        assertThat(paths(stage.execute(context("nie no chciałem kici kici wrona")))).isEmpty();
+        assertThat(stage.execute(context("nie no chciałem kici kici wrona")).metadata()).containsEntry("workflowRouting", "none");
         assertThat(paths(stage.execute(context("napisz mi proszę maila do szefa o urlopie w przyszłym tygodniu od poniedziałku"))))
                 .isEmpty();
+    }
+
+    @Test void greetingsAndIdentityQuestionsDoNotInheritARealPreviousWorkflow() {
+        WorkflowRouter router=new WorkflowRouter(null) {
+            @Override public Optional<WorkflowCandidate> route(String query) {
+                return query.contains("folderze")?Optional.of(new WorkflowCandidate("files","workflows/Pliki.md","Pliki","active","1","",1600,1,1,List.of())):Optional.empty();
+            }
+        };
+        var stage=new KnowledgeRetrievalStage(router);
+        assertThat(paths(stage.execute(context("co jest w folderze?")))).containsExactly("workflows/Pliki.md");
+        for(String text:List.of("yo","kim jesteś?","halo?","otwórz terminal")) {
+            var input=context(text).withConversation(List.of(new ConversationMessage(MessageRole.USER,"co jest w folderze?",Instant.now())));
+            var result=stage.execute(input);
+            assertThat(result.metadata()).as(text).containsEntry("workflowRouting","none");
+            assertThat(paths(result)).isEmpty();
+        }
     }
 
     private static PipelineContext context(String message) {

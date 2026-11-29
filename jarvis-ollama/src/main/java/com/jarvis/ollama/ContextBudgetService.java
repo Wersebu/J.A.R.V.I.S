@@ -11,6 +11,8 @@ import java.util.*;
 public class ContextBudgetService implements InferenceContextPolicy {
     public record Plan(InferenceProfileRegistry.Profile profile, String model, int physical, int modelMax,
                        int input, int output, int margin) {}
+    @Autowired(required=false) private com.jarvis.inference.BackendTokenizer tokenizer;
+    private final ThreadLocal<Map<String,Object>> nativeSchema=new ThreadLocal<>();
     private org.springframework.beans.factory.ObjectProvider<InferenceControl> engines;
     @Autowired public void engines(org.springframework.beans.factory.ObjectProvider<InferenceControl> value){engines=value;}
     private InferenceControl.Selection activeSelection(){var control=engines==null?null:engines.getIfAvailable();if(control==null)throw new AIProviderException("INFERENCE_UNAVAILABLE");var pinned=InferenceSelectionContext.current();return pinned==null?control.selection():pinned;}
@@ -72,7 +74,7 @@ public class ContextBudgetService implements InferenceContextPolicy {
     }
     public int physicalContext(){return profiles==null?properties.contextWindow():profiles.physicalContext();}
     public Plan currentPlan() { return current.get(); }
-    @Override public Selection prepare(Brain brain,AIJobType type,List<ModelMessage> messages,List<NativeToolDefinition> tools){return prepareReserved(brain,type,messages,tools,0);}
+    @Override public Selection prepare(Brain brain,AIJobType type,List<ModelMessage> messages,List<NativeToolDefinition> tools){return prepareWithSchema(brain,type,messages,tools,Map.of());}
     private Selection prepareReserved(Brain brain,AIJobType type,List<ModelMessage> messages,List<NativeToolDefinition> tools,int schemaTokens){
         if(brain.provider().equals("llamacpp")){int budget=alternateBudget(type);tools=compactTools(messages,tools,budget);var chosen=new ArrayList<NativeToolDefinition>();int used=0;
             if(ModelContextBudget.serialized(tools)<=budget/3)chosen.addAll(tools);else{
@@ -86,6 +88,11 @@ public class ContextBudgetService implements InferenceContextPolicy {
         try(var scope=open(brain,type)){var selected=selectTools(messages,tools);var p=current.get();if(p==null)return new Selection(fitMessages(messages,selected),selected,properties.maxInputTokens());return fitAdaptive(messages,selected,p.physical(),p.profile().inputTokens(),p.output(),p.margin(),schemaTokens,p.profile().selection());}
     }
     @Override public Selection prepareWithSchema(Brain brain,AIJobType type,List<ModelMessage> messages,List<NativeToolDefinition> tools,Map<String,Object> schema){
+        if(brain.provider().equals("llamacpp")){
+            var previous=nativeSchema.get();nativeSchema.set(schema==null?Map.of():schema);
+            try{return prepareReserved(brain,type,messages,tools,0);}
+            finally{if(previous==null)nativeSchema.remove();else nativeSchema.set(previous);}
+        }
         int reserve=schema==null||schema.isEmpty()?0:ModelContextBudget.serialized(schema);
         return prepareReserved(brain,type,messages,tools,reserve);
     }
@@ -175,6 +182,20 @@ public class ContextBudgetService implements InferenceContextPolicy {
         int lastUser = -1;
         for (int i=0;i<retained.size();i++) if (retained.get(i).role().equals("user")) lastUser=i;
         if (cost(retained, tools) <= budget) return List.copyOf(retained);
+        // Retrieved context is optional data, never identity or authenticated user settings.
+        // Fit it to the remaining measured capacity before discarding ordinary history.
+        for(int i=retained.size()-1;i>=0 && cost(retained,tools)>budget;i--){
+            var reference=retained.get(i);
+            if(i==lastUser || !reference.role().equals("user") || !reference.content().startsWith("[OPTIONAL_GROUNDING_REFERENCE"))continue;
+            String text=reference.content();
+            while(cost(retained,tools)>budget && text.length()>0){
+                int length=text.length()/2;
+                if(length==0){retained.remove(i);break;}
+                text=text.substring(0,length);
+                retained.set(i,ModelMessage.user(text+"\n[Optional grounding excerpt omitted to fit model context; do not infer missing facts.]"));
+            }
+        }
+        if (cost(retained,tools)<=budget)return List.copyOf(retained);
         if (mode == InferenceProfileRegistry.Selection.STRICT)
             throw new OllamaException("CONTEXT_BUDGET_EXCEEDED: strict native context");
         // This is explicitly reference data inserted by the runtime, not the system/tool instructions.
@@ -209,7 +230,14 @@ public class ContextBudgetService implements InferenceContextPolicy {
         return List.copyOf(retained);
     }
     private int cost(List<ModelMessage> messages,List<NativeToolDefinition> tools) {
-        return com.jarvis.common.ai.ModelContextBudget.total(messages,tools==null?List.of():tools);
+        var definitions=tools==null?List.<NativeToolDefinition>of():tools;
+        int heuristic=ModelContextBudget.total(messages,definitions);
+        if(nativeSchema.get()==null)return heuristic;
+        var schema=nativeSchema.get();
+        var measurement=tokenizer==null?new com.jarvis.inference.BackendTokenizer.Measurement(null,0,"TOKENIZER_NOT_CONFIGURED"):tokenizer.measure(messages,definitions,schema);
+        int effective=measurement.measured()?measurement.totalTokens():heuristic+(schema.isEmpty()?0:ModelContextBudget.serialized(schema));
+        org.slf4j.LoggerFactory.getLogger(getClass()).info("CONTEXT_MEASUREMENT stage={} engine=llamacpp inputTokens={} tokenizerPromptTokens={} tokenizerSchemaReserveTokens={} heuristicTokens={} measurement={} fallbackReason={}",InferenceProfileContext.current(),effective,measurement.promptTokens(),measurement.schemaReserveTokens(),heuristic,measurement.source(),measurement.fallbackReason().isBlank()?"none":measurement.fallbackReason());
+        return effective;
     }
     public int estimateTokens(String value) {
         if(value==null)return 0;

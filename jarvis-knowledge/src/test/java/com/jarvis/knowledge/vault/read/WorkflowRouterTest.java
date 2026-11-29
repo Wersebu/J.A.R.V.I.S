@@ -45,7 +45,7 @@ class WorkflowRouterTest {
         StoredDocument gmail = document("Gmail — czytanie poczty", List.of("Gmail", "poczta", "mail", "maile", "mejl", "mejle",
                 "email", "e-mail", "skrzynka", "odebrane", "nieprzeczytane"), List.of("sprawdź pocztę", "co nowego na poczcie"));
         List<String> keywords = WorkflowRouter.keywords(gmail);
-        assertThat(WorkflowRouter.mentions("co nowego na poczcie?", keywords)).isTrue();
+        assertThat(WorkflowRouter.saysAlias("co nowego na poczcie?", gmail.aliases())).isTrue();
         assertThat(WorkflowRouter.mentions("mam jakieś nowe maile?", keywords)).isTrue();
         assertThat(WorkflowRouter.mentions("sprawdź mejle od Anny", keywords)).isTrue();
         assertThat(WorkflowRouter.mentions("przeczytaj tego maila z banku", keywords)).isTrue();
@@ -82,6 +82,17 @@ class WorkflowRouterTest {
         assertThat(WorkflowRouter.mentions("wypakuj tego zipa", keywords)).isTrue();
         assertThat(WorkflowRouter.mentions("napisz funkcję w Javie i uruchom testy", keywords)).isFalse();
         assertThat(WorkflowRouter.mentions("popraw błąd w pliku Main.java", keywords)).isFalse();
+    }
+
+    @Test
+    void filesAliasesCannotTurnJestesIntoTheKeywordJest() {
+        var files=document("Pliki na PC — zapoznanie z folderem, archiwa, druk 3D",List.of("archiwum","drukarka 3D"),List.of("co jest w folderze","co jest w tym folderze","rozpakuj go"));
+        assertThat(WorkflowRouter.keywords(files)).doesNotContain("jest");
+        for(String text:List.of("yo","kim jesteś?","halo?")) {
+            assertThat(WorkflowRouter.mentions(text,WorkflowRouter.keywords(files))).as(text).isFalse();
+            assertThat(WorkflowRouter.saysAlias(text,files.aliases())).as(text).isFalse();
+        }
+        assertThat(WorkflowRouter.saysAlias("co jest w folderze?",files.aliases())).isTrue();
     }
 
     private static StoredDocument document(String title, List<String> tags, List<String> aliases) {
