@@ -23,6 +23,7 @@ public class LlamaCppInferenceEngine implements AIProvider {
  @org.springframework.beans.factory.annotation.Autowired public void budgets(com.jarvis.common.ai.InferenceContextPolicy value){budgets=value;}
  private com.jarvis.common.ai.ModelGateway gateway;
  @org.springframework.beans.factory.annotation.Autowired public void gateway(com.jarvis.common.ai.ModelGateway value){gateway=value;}
+ @org.springframework.beans.factory.annotation.Value("${jarvis.inference.engines.error-capture-directory:${JARVIS_LLAMA_ERROR_CAPTURE_DIR:}}") private String errorCaptureDirectory="";
  private final Semaphore fallbackSlots=new Semaphore(1,true);
  public LlamaCppInferenceEngine(ObjectMapper mapper,InferenceProperties properties,InferenceEngineManager manager,EngineAccessGate gate){this.mapper=mapper;this.properties=properties;this.manager=manager;this.gate=gate;}
  public String provider(){return "llamacpp";}
@@ -40,6 +41,8 @@ public class LlamaCppInferenceEngine implements AIProvider {
  }
  public ModelResponse toolChat(Brain brain,List<ModelMessage> messages,List<NativeToolDefinition> tools,AIJobType job){return streamChat(brain,messages,tools,Map.of(),job,e->{});}
  public ModelResponse streamChat(Brain brain,List<ModelMessage> messages,List<NativeToolDefinition> tools,Map<String,Object> schema,AIJobType job,Consumer<ModelStreamEvent> sink){
+  var diagnostics=com.jarvis.common.diagnostics.InferenceDiagnosticsContext.current();
+  String requestId=diagnostics!=null&&diagnostics.getRequestId()!=null?diagnostics.getRequestId().toString():"inference-"+UUID.randomUUID();
   try(var residency=gate.enter(provider())){
    var selected=manager.selection();if(!selected.model().equals(brain.model())||!brain.configurationId().isEmpty()&&!selected.configurationId().equals(brain.configurationId()))throw new AIProviderException("STALE_CONFIGURATION: model changed; task was not reassigned");
    manager.validateCapabilities(messages,tools,schema);
@@ -65,7 +68,7 @@ public class LlamaCppInferenceEngine implements AIProvider {
     if(estimated+outputReserve>perSlot)throw new AIProviderException("CONTEXT_BUDGET_EXCEEDED: mandatory request exceeds per-slot context");
     Duration timeout=Duration.ofSeconds(((Number)p.getOrDefault("timeoutSeconds",120)).longValue());
     if(events!=null)events.publish(CognitiveEventType.EXECUTION_TRACE,"CONTEXT_OCCUPANCY","Model context budget",null,com.jarvis.common.ai.ModelContextBudget.occupancy(messages,tools,perSlot-outputReserve-256));
-    var request=HttpRequest.newBuilder(URI.create(properties.baseUrl()+"/v1/chat/completions")).timeout(timeout).header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body))).build();
+    var request=HttpRequest.newBuilder(URI.create(properties.baseUrl()+"/v1/chat/completions")).timeout(timeout).header("Content-Type","application/json").header("X-Request-ID",requestId).POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body))).build();
     long started=System.nanoTime();long[] first={0},reasoningChunks={0};
     var response=http.send(request,HttpResponse.BodyHandlers.ofInputStream());
     try(var input=response.body()){
@@ -79,7 +82,15 @@ public class LlamaCppInferenceEngine implements AIProvider {
         org.slf4j.LoggerFactory.getLogger(getClass()).warn("LLAMA_HTTP_ERROR stage={} engine=llamacpp model={} code=BACKEND_HTTP_{} detail={}",InferenceProfileContext.current(),brain.model(),response.statusCode(),detail);
         throw new AIProviderException("BACKEND_HTTP_"+response.statusCode()+": "+detail);
        }
-       var result=new OpenAiStreamDecoder(mapper).decode(new BufferedReader(new InputStreamReader(input,java.nio.charset.StandardCharsets.UTF_8)),e->{if(e.type()==ModelStreamEvent.Type.FIRST_TOKEN)first[0]=System.nanoTime();if(e.type()==ModelStreamEvent.Type.REASONING){if(reasoningChunks[0]++==0&&events!=null)events.publish(CognitiveEventType.THINKING_STARTED,"STARTED","Provider reasoning started",null,Map.of("channel","REASONING","provider",provider()));}sink.accept(e);});
+       var privateText=new ArrayList<String>();for(var m:messages){privateText.add(m.content());for(var call:m.toolCalls())privateText.add(mapper.writeValueAsString(call.arguments()));}
+       ModelResponse result;
+       try{result=new OpenAiStreamDecoder(mapper,privateText).decode(new BufferedReader(new InputStreamReader(input,java.nio.charset.StandardCharsets.UTF_8)),e->{if(e.type()==ModelStreamEvent.Type.FIRST_TOKEN)first[0]=System.nanoTime();if(e.type()==ModelStreamEvent.Type.REASONING){if(reasoningChunks[0]++==0&&events!=null)events.publish(CognitiveEventType.THINKING_STARTED,"STARTED","Provider reasoning started",null,Map.of("channel","REASONING","provider",provider()));}sink.accept(e);});}
+       catch(LlamaBackendError failure){
+        org.slf4j.LoggerFactory.getLogger(getClass()).error("LLAMA_SSE_ERROR requestId={} engine=llamacpp model={} profile={} configurationId={} elapsedMs={} reasoningChunks={} details={}",requestId,brain.model(),InferenceProfileContext.current(),selected.configurationId(),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started),reasoningChunks[0],failure.details());
+        var correlation=Map.<String,Object>of("requestId",requestId,"engine",provider(),"model",brain.model(),"profile",Objects.toString(InferenceProfileContext.current(),"default"),"configurationId",selected.configurationId());
+        LlamaErrorCapture.save(errorCaptureDirectory,mapper,body,correlation,failure.details()).ifPresent(path->org.slf4j.LoggerFactory.getLogger(getClass()).warn("LLAMA_ERROR_CAPTURE requestId={} file={} privacy=OWNER_ONLY_REQUEST_REPLAY",requestId,path));
+        throw failure;
+       }
        if(reasoningChunks[0]>0&&events!=null)events.publish(CognitiveEventType.THINKING_FINISHED,"FINISHED","Provider reasoning finished",null,Map.of("channel","REASONING","chunks",reasoningChunks[0],"provider",provider()));
        manager.metrics(started,first[0],result.usage());
        if(events!=null){var usage=new LinkedHashMap<String,Object>();usage.put("provider",provider());usage.put("model",brain.model());usage.put("measured",result.usage().promptTokens()>0);if(result.usage().promptTokens()>0){usage.put("inputTokens",result.usage().promptTokens());usage.put("outputTokens",result.usage().completionTokens());}events.publish(CognitiveEventType.TOKEN_USAGE,"MEASURED","Model token usage",null,usage);}

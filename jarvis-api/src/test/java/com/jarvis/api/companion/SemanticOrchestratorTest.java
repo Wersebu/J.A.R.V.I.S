@@ -53,12 +53,12 @@ class SemanticOrchestratorTest {
         assertEquals("DELEGATE",engine.orchestrate("owner","conversation","four","Four independent information outputs",brain).action());var agents=org.mockito.ArgumentCaptor.forClass(List.class);verify(tasks).submitOrchestration(anyString(),anyString(),anyString(),anyString(),agents.capture(),anySet(),eq(false));assertEquals(4,agents.getValue().size());assertTrue(((com.jarvis.common.companion.AutonomousOrchestration.Agent)agents.getValue().get(3)).goal().contains("Historical series"));
     }
 
-    @Test void greetingUsesModelDirectDecisionWithoutCreatingWorkers(){
+    @Test void completeGreetingBypassesRoutingWithoutCreatingWorkers(){
         var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"DIRECT\",\"answer\":\"Cześć!\",\"tools\":[],\"agents\":[]}"));
         assertEquals("DIRECT",engine.orchestrate("owner","conversation","request","Cześć",brain).action());
         verify(tasks,never()).submitOrchestration(anyString(),anyString(),anyString(),anyString(),anyList(),anySet());
         engine.orchestrate("owner","conversation","request","Cześć",brain);
-        verify(provider,times(1)).toolChat(any(),anyList(),anyList(),any());
+        verify(provider,never()).toolChat(any(),anyList(),anyList(),any());
     }
 
     @Test void unavailableScopeNeverBecomesAFalseSuccessfulRetrievalWorker(){
@@ -93,7 +93,7 @@ class SemanticOrchestratorTest {
 
     @Test void routingExcludesMainIdentityAndKnowledge(){
         var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"DIRECT\",\"answer\":\"Dzień dobry.\",\"families\":[]}"));
-        var context=new AutonomousOrchestration.Context("Cześć",List.of(),List.of(),List.of(),List.of(),"IDENTITY_FROM_MARKDOWN USER_PROMPT FOLDER_PROMPT KNOWLEDGE_FILES HISTORY");
+        var context=new AutonomousOrchestration.Context("Wyjaśnij pojęcie algorytmu",List.of(),List.of(),List.of(),List.of(),"IDENTITY_FROM_MARKDOWN USER_PROMPT FOLDER_PROMPT KNOWLEDGE_FILES HISTORY");
         assertEquals("DIRECT",engine.orchestrate("owner","conversation","identity",context,brain).action());
         var messages=org.mockito.ArgumentCaptor.forClass(List.class);verify(provider,times(1)).toolChat(any(),messages.capture(),anyList(),any());assertFalse(((ModelMessage)messages.getValue().getFirst()).content().contains("IDENTITY_FROM_MARKDOWN USER_PROMPT FOLDER_PROMPT KNOWLEDGE_FILES HISTORY"));
         verify(tasks,never()).submitOrchestration(any(),any(),any(),any(),anyList(),anySet());
@@ -118,5 +118,15 @@ class SemanticOrchestratorTest {
         var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"TOOLS\",\"answer\":\"\",\"families\":[\"fx\"],\"operations\":[\"fx__invented_write\"],\"deliverables\":[]}"));
         assertThrows(IllegalStateException.class,()->engine.orchestrate("owner","c","unauthorized","Read rate",brain));verify(provider,times(3)).toolChat(any(),anyList(),anyList(),any());
         verify(tasks,never()).submitOrchestration(anyString(),anyString(),anyString(),anyString(),anyList(),anySet());assertTrue(store.documents("owner","semantic-route-v2","").isEmpty());
+    }
+    @Test void greetingPrefixCannotHideAnExecutableTask(){
+        var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"TOOLS\",\"answer\":\"\",\"families\":[\"fx\"],\"operations\":[\"fx__quote\"]}"));
+        assertEquals("TOOLS",engine.orchestrate("owner","c","task","yo, sprawdź kurs USD",brain).action());verify(provider).toolChat(any(),anyList(),anyList(),any());
+    }
+    @Test void routingDiagnosticsReport8192SlotMinusReserveInsteadOfUnlimitedBudget(){
+        var engine=engine();var control=mock(InferenceControl.class,CALLS_REAL_METHODS);when(control.selection()).thenReturn(new InferenceControl.Selection("cfg","fake","fake-model",Map.of("contextSize",24576,"parallelSlots",3,"maxOutputTokens",2048)));org.springframework.test.util.ReflectionTestUtils.setField(engine,"inference",control);
+        when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"DIRECT\",\"answer\":\"\",\"families\":[],\"deliverables\":[]}"));
+        var logger=(ch.qos.logback.classic.Logger)org.slf4j.LoggerFactory.getLogger(SemanticOrchestrator.class);var appender=new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();appender.start();logger.addAppender(appender);
+        try{engine.orchestrate("owner","c","budget","Wyjaśnij algorytm",brain);String log=appender.list.stream().map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage).collect(java.util.stream.Collectors.joining());assertTrue(log.contains("inputBudgetTokens=6912"));assertFalse(log.contains("2147483647"));}finally{logger.detachAppender(appender);appender.stop();}
     }
 }

@@ -176,8 +176,7 @@ public class DefaultPromptBuilder implements PromptBuilder {
         return """
                 === USER GLOBAL PROMPT ===
 
-                The following user-level instructions apply to this authenticated user.
-                They are lower priority than Core system instructions and higher priority than ordinary chat history.
+                User instructions. Priority: Core > user-global > folder > chat history.
 
                 %s
 
@@ -200,8 +199,7 @@ public class DefaultPromptBuilder implements PromptBuilder {
                 .map(prompt -> """
                         === FOLDER SYSTEM PROMPT ===
 
-                        The following folder-level instructions apply only to conversations in this folder.
-                        They are lower priority than Core and user-global instructions.
+                        Folder instructions. Priority: Core > user-global > folder > chat history.
 
                         %s
 

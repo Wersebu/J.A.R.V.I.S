@@ -54,4 +54,15 @@ class LlamaCppInferenceEngineTest {
   assertThat(engine.toolChat(brain,messages,List.of(tool),AIJobType.CHAT).content()).isEqualTo("hello");assertThat(request.get().path("max_tokens").asInt()).isEqualTo(1240);assertThat(request.get().path("messages").get(0).path("content").asText()).isEqualTo(messages.getFirst().content());
   engine.chat(brain,"Next message");assertThat(request.get().path("max_tokens").asInt()).isEqualTo(2048);assertThat(calls).hasValue(2);
  }
+ @Test void sseFailureAfterReasoningIsCorrelatedAndNeverRetried()throws Exception{
+  String privateRequest="PRIVATE REQUEST CONTENT abcdefghijklmnop";
+  response="data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"hidden reasoning\"}}]}\n\n"+"data: "+new ObjectMapper().writeValueAsString(Map.of("error",Map.of("message","Failed to parse Harmony tool call conversation__answer: "+privateRequest,"type","server_error","code",500)))+"\n\n";
+  var logger=(ch.qos.logback.classic.Logger)org.slf4j.LoggerFactory.getLogger(LlamaCppInferenceEngine.class);var appender=new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();appender.start();logger.addAppender(appender);
+  var id=java.util.UUID.randomUUID();com.jarvis.common.diagnostics.InferenceDiagnosticsContext.bind(new com.jarvis.common.diagnostics.InferenceDiagnostics(id,"conversation"));
+  try{
+   assertThatThrownBy(()->InferenceProfileContext.call("main-conversation",()->engine.toolChat(brain,List.of(ModelMessage.user(privateRequest)),List.of(),AIJobType.CHAT))).isInstanceOf(LlamaBackendError.class).hasMessageContaining("TOOL_PROTOCOL_ERROR").hasMessageContaining("conversation__answer").hasMessageNotContaining(privateRequest);
+   String logged=appender.list.stream().map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage).collect(java.util.stream.Collectors.joining("\n"));assertThat(logged).contains("LLAMA_SSE_ERROR","requestId="+id,"engine=llamacpp","model=m.gguf","profile=main-conversation","configurationId=config-1","reasoningChunks=1","type=server_error","code=500").doesNotContain(privateRequest,"hidden reasoning");
+   assertThat(calls).hasValue(1);verify(manager,never()).metrics(anyLong(),anyLong(),any());
+  }finally{logger.detachAppender(appender);appender.stop();com.jarvis.common.diagnostics.InferenceDiagnosticsContext.clear();}
+ }
 }

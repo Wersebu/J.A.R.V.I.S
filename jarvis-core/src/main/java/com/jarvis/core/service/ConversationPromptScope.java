@@ -24,6 +24,6 @@ final class ConversationPromptScope {
             keep=!PROCEDURES.contains(headings.group(1).strip());start=headings.start();
         }
         if(keep)result.append(prompt,start,prompt.length());
-        return result.toString().replaceAll("(?m)^# =+[ \t]*\\R?", "").replaceAll("\\n{3,}","\n\n");
+        return result.toString().replace("\r\n","\n").replaceAll("(?m)^# =+[ \t]*$", "").replaceAll("\n(?:[ \t]*\n){2,}","\n\n");
     }
 }

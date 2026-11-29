@@ -102,7 +102,7 @@ class MultiEngineCognitivePipelineTest {
    Map<String,Object> args=name.equals("orchestration__decide")?Map.of("action","DIRECT","answer","","families",List.of(),"deliverables",List.of()):Map.of("answer","Cześć, jestem J.A.R.V.I.S.");
    assertThat(name).isIn("orchestration__decide","conversation__answer");return new ModelResponse("","",List.of(new ModelToolCall("envelope",name,args)),"tool_calls",new ModelUsage(20,10,30));
   }).when(llama).toolChat(any(),anyList(),anyList(),any());
-  assertThat(request("Cześć").response()).isEqualTo("Cześć, jestem J.A.R.V.I.S.");verify(llama,times(2)).toolChat(any(),anyList(),argThat(t->t.size()==1&&Set.of("orchestration__decide","conversation__answer").contains(t.getFirst().name())),any());verify(llama,never()).streamChat(any(),anyList(),anyList(),anyMap(),any(),any());
+  assertThat(request("Cześć").response()).isEqualTo("Cześć, jestem J.A.R.V.I.S.");verify(llama,times(1)).toolChat(any(),anyList(),argThat(t->t.size()==1&&Set.of("orchestration__decide","conversation__answer").contains(t.getFirst().name())),any());verify(llama,never()).streamChat(any(),anyList(),anyList(),anyMap(),any(),any());
  }
  @Test void taskExecutionUsesPinnedActiveEngine(){
   var selected=new InferenceControl.Selection("task-config","llamacpp","vision.gguf",Map.of());when(manager.selection()).thenReturn(selected);

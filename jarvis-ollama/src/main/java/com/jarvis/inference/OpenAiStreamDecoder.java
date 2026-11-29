@@ -7,7 +7,9 @@ import java.util.function.Consumer;
 /** SSE framing and indexed native tool assembly. No heuristic parsing of Harmony text. */
 public final class OpenAiStreamDecoder {
  private final ObjectMapper mapper;
- public OpenAiStreamDecoder(ObjectMapper mapper){this.mapper=mapper;}
+ private final List<String> requestText;
+ public OpenAiStreamDecoder(ObjectMapper mapper){this(mapper,List.of());}
+ public OpenAiStreamDecoder(ObjectMapper mapper,List<String> requestText){this.mapper=mapper;this.requestText=List.copyOf(requestText);}
  private static final class Tool {String id="",name="";StringBuilder args=new StringBuilder();}
  public ModelResponse decode(BufferedReader reader,Consumer<ModelStreamEvent> sink) throws IOException {
   StringBuilder content=new StringBuilder(),reasoning=new StringBuilder(),data=new StringBuilder();
@@ -22,7 +24,7 @@ public final class OpenAiStreamDecoder {
    if(!eventId.isEmpty()){String old=seenIds.putIfAbsent(eventId,payload);eventId="";if(old!=null){if(!old.equals(payload))throw new AIProviderException("CONFLICTING_SSE_EVENT_ID");continue;}if(seenIds.size()>4096)seenIds.remove(seenIds.keySet().iterator().next());}
    if(payload.equals("[DONE]")){done=true;break;}
    JsonNode frame=mapper.readTree(payload);
-   if(frame.has("error"))throw new AIProviderException("BACKEND_ERROR");
+   if(frame.hasNonNull("error"))throw LlamaBackendError.from(frame,requestText);
    if(frame.hasNonNull("usage")){var u=frame.get("usage");usage=new ModelUsage(u.path("prompt_tokens").asInt(),u.path("completion_tokens").asInt(),u.path("total_tokens").asInt());}
    for(JsonNode choice:frame.path("choices")){
     if(choice.path("index").asInt()!=0)throw new AIProviderException("UNSUPPORTED_MULTIPLE_CHOICES");

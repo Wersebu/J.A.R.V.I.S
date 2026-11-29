@@ -15,6 +15,7 @@ import java.util.*;
 public class SemanticOrchestrator implements AutonomousOrchestration {
     @org.springframework.beans.factory.annotation.Autowired(required=false) private com.jarvis.tools.integration.IntegrationRegistry integrations;
     @org.springframework.beans.factory.annotation.Autowired(required=false) private InferenceControl inference;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private InferenceContextPolicy contextPolicy;
     private boolean structuredDecision(Brain brain){if(!brain.provider().equals("llamacpp")||inference==null)return true;var pinned=InferenceSelectionContext.current();var selection=pinned==null?inference.selection():pinned;return ((List<?>)selection.parameters().getOrDefault("declaredCapabilities",List.of())).contains("STRUCTURED_OUTPUT");}
     private final List<AIProvider> providers;private final NativeToolSchemaMapper schemas;private final ToolRegistry registry;
     private final CompanionTasks tasks;private final CompanionDocumentStore store;private final ObjectMapper mapper;private final boolean enabled;
@@ -23,6 +24,7 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
     @Override public Outcome orchestrate(String owner,String conversation,String requestId,String message,Brain brain){return orchestrate(owner,conversation,requestId,Context.current(message),brain);}
     @Override public Outcome orchestrate(String owner,String conversation,String requestId,Context context,Brain brain){
         if(!enabled)return new Outcome("LEGACY","",null,List.of());
+        if(CompleteConversationUtterance.matches(context.currentMessage()))return new Outcome("DIRECT","",null,List.of());
         var provider=providers.stream().filter(p->p.provider().equalsIgnoreCase(brain.provider())).findFirst().orElseThrow();
         var families=new LinkedHashMap<String,ToolDefinition>();for(var family:registry.definitions())if(!family.operations().isEmpty()&&!Set.of("companion","agent","taskplan","plan","output").contains(family.name()))families.put(family.name().toLowerCase(Locale.ROOT),family);
         String key=conversation+"/"+requestId;String current=context.currentMessage();
@@ -114,12 +116,17 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
     private List<Reference> boundedReferences(List<Reference> references){
         return references.stream().skip(Math.max(0,references.size()-4)).map(r->new Reference(r.source(),r.role(),r.requestId(),ModelContextBudget.referenceExcerpt(r.text(),400))).toList();
     }
+    private int routingInputBudget(Brain brain){
+        if(contextPolicy!=null)try{return InferenceProfileContext.call("orchestration",()->contextPolicy.inputBudget(brain,AIJobType.MAIN_MODEL));}catch(RuntimeException unavailable){/* Diagnostics must not decide whether inference may run. Provider enforces its policy. */}
+        if(inference!=null){var pinned=InferenceSelectionContext.current();var selected=pinned==null?inference.selection():pinned;int output=Math.min(1024,((Number)selected.parameters().getOrDefault("maxOutputTokens",1024)).intValue());return Math.max(0,inference.contextPerRequest(selected)-output-256);}
+        return 0; // unavailable, never pretend the model has unlimited context
+    }
     private JsonNode decide(String owner,String conversation,String requestId,AIProvider provider,Brain brain,List<ModelMessage> input,Map<String,Object> schema,boolean visible,java.util.function.Consumer<JsonNode> validate){
         var messages=new ArrayList<>(input);RuntimeException last=null;String rejected="";
         messages.set(0,ModelMessage.system(messages.getFirst().content()+"\nReturn exactly one JSON object matching the supplied schema, with action before answer. This is an operational decision, not prose or an executable tool invocation."));
         for(int attempt=0;attempt<3;attempt++)try{
             boolean nativeRepair=attempt>0;
-            org.slf4j.LoggerFactory.getLogger(getClass()).info("SEMANTIC_PROMPT stage={} engine={} model={} attempt={} responseSchemaTokens={} components={}",visible?"SemanticOrchestrator.ROUTE":"SemanticOrchestrator.SCOPED_PLAN",brain.provider(),brain.model(),attempt+1,ModelContextBudget.serialized(schema),ModelContextBudget.occupancy(messages,List.of(),Integer.MAX_VALUE));
+            org.slf4j.LoggerFactory.getLogger(getClass()).info("SEMANTIC_PROMPT stage={} engine={} model={} attempt={} responseSchemaTokens={} components={}",visible?"SemanticOrchestrator.ROUTE":"SemanticOrchestrator.SCOPED_PLAN",brain.provider(),brain.model(),attempt+1,ModelContextBudget.serialized(schema),ModelContextBudget.occupancy(messages,List.of(),routingInputBudget(brain)));
             ModelResponse response=InferenceProfileContext.call("orchestration",()->{
                 if(!provider.supportsStreamingChat()||nativeRepair||!structuredDecision(brain)){var offered=new ArrayList<NativeToolDefinition>();if(visible&&!nativeRepair)offered.addAll(decisionDefinitions());offered.add(new NativeToolDefinition("orchestration__decide","Return the operational decision",schema));return provider.toolChat(brain,messages,offered,AIJobType.MAIN_MODEL);}
                 var decoder=new JsonAnswerStream(text->{});
