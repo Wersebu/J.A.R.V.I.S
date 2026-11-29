@@ -11,10 +11,10 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 /** Real local HTTP, synthetic backend frames. No actual llama.cpp model is executed. */
 class LlamaCppInferenceEngineTest {
- HttpServer server;LlamaCppInferenceEngine engine;InferenceEngineManager manager;AtomicReference<JsonNode> request=new AtomicReference<>();AtomicInteger calls=new AtomicInteger();String response;Brain brain;
+ HttpServer server;LlamaCppInferenceEngine engine;InferenceEngineManager manager;AtomicReference<JsonNode> request=new AtomicReference<>();AtomicInteger calls=new AtomicInteger();String response;Brain brain;int status=200;
  @BeforeEach void setup()throws Exception{
   response="data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
-  server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);server.createContext("/v1/chat/completions",e->{calls.incrementAndGet();request.set(new ObjectMapper().readTree(e.getRequestBody()));byte[] data=response.getBytes(java.nio.charset.StandardCharsets.UTF_8);e.getResponseHeaders().add("Content-Type","text/event-stream");e.sendResponseHeaders(200,data.length);e.getResponseBody().write(data);e.close();});server.start();
+  server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);server.createContext("/v1/chat/completions",e->{calls.incrementAndGet();request.set(new ObjectMapper().readTree(e.getRequestBody()));byte[] data=response.getBytes(java.nio.charset.StandardCharsets.UTF_8);e.getResponseHeaders().add("Content-Type","text/event-stream");e.sendResponseHeaders(status,data.length);e.getResponseBody().write(data);e.close();});server.start();
   var properties=new InferenceProperties(Path.of("unused"),Path.of("unused"),Path.of("unused"),server.getAddress().getPort(),true);manager=mock(InferenceEngineManager.class);when(manager.selection()).thenReturn(new InferenceControl.Selection("config-1","llamacpp","m.gguf",Map.of("timeoutSeconds",2,"temperature",0.2,"gpuLayers",0,"contextSize",4096)));
   var gate=new EngineAccessGate();try(var x=gate.exclusive()){gate.activate("llamacpp");}engine=new LlamaCppInferenceEngine(new ObjectMapper(),properties,manager,gate);brain=new Brain(BrainType.FAST,"llamacpp","m.gguf","","",0,ReasoningLevel.LOW,"config-1");
  }
@@ -35,4 +35,14 @@ class LlamaCppInferenceEngineTest {
  @Test void perSlotOverflowIsRejectedBeforeHttp(){when(manager.selection()).thenReturn(new InferenceControl.Selection("config-1","llamacpp","m.gguf",Map.of("contextSize",24576,"parallelSlots",3,"maxOutputTokens",1024)));assertThatThrownBy(()->engine.chat(brain,"x".repeat(24000))).hasMessageContaining("CONTEXT_BUDGET_EXCEEDED");assertThat(calls).hasValue(0);}
  @Test void forwardsVisionImageWithoutEmbeddingBase64InText(){String png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQ2sAAAAASUVORK5CYII=";engine.streamChat(brain,List.of(ModelMessage.user("Identify object and color",List.of(new ImageAttachment(png,"image.png")))),List.of(),Map.of(),AIJobType.CHAT,e->{});assertThat(request.get().path("messages").get(0).path("content").get(1).path("image_url").path("url").asText()).isEqualTo("data:image/png;base64,"+png);}
  @Test void preservesReasoningSeparatelyFromVisibleContent(){response="data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"private reasoning\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"visible answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";var result=engine.toolChat(brain,List.of(ModelMessage.user("question")),List.of(),AIJobType.CHAT);assertThat(result.content()).isEqualTo("visible answer");assertThat(result.thinking()).isEqualTo("private reasoning");}
+ @Test void backendErrorDetailsAreBoundedAndDoNotEchoPromptOrCredentials()throws Exception{
+  String body="{\"error\":{\"code\":\"context_exceeded\",\"type\":\"invalid_request_error\",\"n_ctx\":8192,\"message\":\"context overflow; SECRET_TOKEN prompt data\"}}";
+  String safe=LlamaCppInferenceEngine.safeBackendError(new java.io.ByteArrayInputStream(body.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+  assertThat(safe).contains("context_exceeded","8192","CONTEXT_LIMIT").doesNotContain("SECRET_TOKEN","prompt data");
+  assertThat(LlamaCppInferenceEngine.safeBackendError(new java.io.ByteArrayInputStream("SECRET RAW HTML".getBytes()))).doesNotContain("SECRET");
+ }
+ @Test void httpErrorRetainsSafeContextDetailsAndNeverEchoesRequestBody(){
+  status=400;response="{\"error\":{\"code\":400,\"type\":\"exceed_context_size_error\",\"n_ctx\":8192,\"message\":\"context overflow: SECRET_REQUEST\"}}";
+  assertThatThrownBy(()->engine.chat(brain,"private current request")).hasMessageContaining("BACKEND_HTTP_400").hasMessageContaining("8192").hasMessageNotContaining("SECRET_REQUEST");assertThat(calls).hasValue(1);
+ }
 }

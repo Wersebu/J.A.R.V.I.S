@@ -43,7 +43,7 @@ public class LlamaCppInferenceEngine implements AIProvider {
   try(var residency=gate.enter(provider())){
    var selected=manager.selection();if(!selected.model().equals(brain.model())||!brain.configurationId().isEmpty()&&!selected.configurationId().equals(brain.configurationId()))throw new AIProviderException("STALE_CONFIGURATION: model changed; task was not reassigned");
    manager.validateCapabilities(messages,tools,schema);
-   if(budgets!=null){var prepared=budgets.prepare(brain,job,messages,tools);messages=prepared.messages();tools=prepared.tools();}
+   if(budgets!=null){var prepared=budgets.prepareWithSchema(brain,job,messages,tools,schema);messages=prepared.messages();tools=prepared.tools();}
    if(gateway==null&&!fallbackSlots.tryAcquire(30,TimeUnit.SECONDS))throw new AIProviderException("ENGINE_BUSY");
    try(var admission=gateway==null?null:gateway.acquire(job,"llamacpp");var deadline=new InferenceDeadline()){
     var p=selected.parameters();Map<String,Object> body=new LinkedHashMap<>();body.put("model",brain.model());body.put("stream",true);body.put("stream_options",Map.of("include_usage",true));
@@ -52,15 +52,18 @@ public class LlamaCppInferenceEngine implements AIProvider {
     if(!schema.isEmpty())body.put("response_format",Map.of("type","json_schema","json_schema",Map.of("name","response","strict",true,"schema",schema)));
     Map<String,String> mapping=Map.of("maxOutputTokens","max_tokens","temperature","temperature","topP","top_p","topK","top_k","repeatPenalty","repeat_penalty","seed","seed","reasoningEffort","reasoning_effort");
     mapping.forEach((k,v)->{if(p.containsKey(k))body.put(v,p.get(k));});
+    int outputReserve=budgets instanceof com.jarvis.ollama.ContextBudgetService policy?policy.outputReserve(job):((Number)p.getOrDefault("maxOutputTokens",1024)).intValue();
+    body.put("max_tokens",outputReserve);
     int perSlot=manager.contextPerRequest(selected);if(perSlot<1)perSlot=((Number)p.getOrDefault("contextSize",4096)).intValue()/((Number)p.getOrDefault("parallelSlots",1)).intValue();
-    long imageReserve=messages.stream().mapToLong(m->2048L*m.images().size()).sum();
+
     // Count text and schemas separately from base64 image transport. Reserve output includes reasoning tokens.
     long promptBytes=0;for(var m:messages)promptBytes+=m.content().getBytes(java.nio.charset.StandardCharsets.UTF_8).length+mapper.writeValueAsBytes(m.toolCalls()).length+128;
     promptBytes+=mapper.writeValueAsBytes(tools).length+mapper.writeValueAsBytes(schema).length;
     long estimated=com.jarvis.common.ai.ModelContextBudget.total(messages,tools)+com.jarvis.common.ai.ModelContextBudget.serialized(schema)+256;
-    if(estimated+((Number)p.getOrDefault("maxOutputTokens",1024)).intValue()>perSlot)throw new AIProviderException("CONTEXT_BUDGET_EXCEEDED: mandatory request exceeds per-slot context");
+    org.slf4j.LoggerFactory.getLogger(getClass()).info("CONTEXT_REQUEST stage={} engine=llamacpp model={} slotLimit={} outputReserve={} protocolReserve=256 responseSchemaTokens={} estimatedTokens={} promptBytes={} components={}",InferenceProfileContext.current(),brain.model(),perSlot,outputReserve,ModelContextBudget.serialized(schema),estimated,promptBytes,ModelContextBudget.occupancy(messages,tools,perSlot-outputReserve-256));
+    if(estimated+outputReserve>perSlot)throw new AIProviderException("CONTEXT_BUDGET_EXCEEDED: mandatory request exceeds per-slot context");
     Duration timeout=Duration.ofSeconds(((Number)p.getOrDefault("timeoutSeconds",120)).longValue());
-    if(events!=null)events.publish(CognitiveEventType.EXECUTION_TRACE,"CONTEXT_OCCUPANCY","Model context budget",null,com.jarvis.common.ai.ModelContextBudget.occupancy(messages,tools,perSlot-((Number)p.getOrDefault("maxOutputTokens",1024)).intValue()-256));
+    if(events!=null)events.publish(CognitiveEventType.EXECUTION_TRACE,"CONTEXT_OCCUPANCY","Model context budget",null,com.jarvis.common.ai.ModelContextBudget.occupancy(messages,tools,perSlot-outputReserve-256));
     var request=HttpRequest.newBuilder(URI.create(properties.baseUrl()+"/v1/chat/completions")).timeout(timeout).header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body))).build();
     long started=System.nanoTime();long[] first={0},reasoningChunks={0};
     var response=http.send(request,HttpResponse.BodyHandlers.ofInputStream());
@@ -70,7 +73,11 @@ public class LlamaCppInferenceEngine implements AIProvider {
      try(var timer=Executors.newSingleThreadScheduledExecutor(r->{var t=new Thread(r,"llama-body-timeout");t.setDaemon(true);return t;})){
       var alarm=timer.schedule(()->{try{input.close();}catch(IOException ignored){}},timeout.toMillis(),TimeUnit.MILLISECONDS);
       try{
-       if(response.statusCode()!=200)throw new AIProviderException("BACKEND_HTTP_"+response.statusCode());
+       if(response.statusCode()!=200){
+        String detail=safeBackendError(input);
+        org.slf4j.LoggerFactory.getLogger(getClass()).warn("LLAMA_HTTP_ERROR stage={} engine=llamacpp model={} code=BACKEND_HTTP_{} detail={}",InferenceProfileContext.current(),brain.model(),response.statusCode(),detail);
+        throw new AIProviderException("BACKEND_HTTP_"+response.statusCode()+": "+detail);
+       }
        var result=new OpenAiStreamDecoder(mapper).decode(new BufferedReader(new InputStreamReader(input,java.nio.charset.StandardCharsets.UTF_8)),e->{if(e.type()==ModelStreamEvent.Type.FIRST_TOKEN)first[0]=System.nanoTime();if(e.type()==ModelStreamEvent.Type.REASONING){if(reasoningChunks[0]++==0&&events!=null)events.publish(CognitiveEventType.THINKING_STARTED,"STARTED","Provider reasoning started",null,Map.of("channel","REASONING","provider",provider()));}sink.accept(e);});
        if(reasoningChunks[0]>0&&events!=null)events.publish(CognitiveEventType.THINKING_FINISHED,"FINISHED","Provider reasoning finished",null,Map.of("channel","REASONING","chunks",reasoningChunks[0],"provider",provider()));
        manager.metrics(started,first[0],result.usage());
@@ -82,6 +89,15 @@ public class LlamaCppInferenceEngine implements AIProvider {
    }finally{if(gateway==null)fallbackSlots.release();}
   }catch(InterruptedException e){Thread.currentThread().interrupt();throw new AIProviderException("CANCELLED",e);}
    catch(IOException e){throw new AIProviderException("INFERENCE_TRANSPORT_FAILED",e);}
+ }
+ static String safeBackendError(InputStream input)throws IOException{
+  byte[] bytes=input.readNBytes(8192);
+  try{var error=new ObjectMapper().readTree(bytes).path("error");var safe=new LinkedHashMap<String,Object>();
+   for(String key:List.of("code","type","n_ctx","n_prompt_tokens","n_predict")){var value=error.path(key);if(value.isNumber())safe.put(key,value.numberValue());else if(value.isTextual()&&value.asText().matches("[A-Za-z0-9_.-]{1,80}"))safe.put(key,value.asText());}
+   String message=error.path("message").asText("").toLowerCase(Locale.ROOT);
+   if(message.contains("context")||message.contains("n_ctx"))safe.put("category","CONTEXT_LIMIT");else if(message.contains("slot"))safe.put("category","SLOT_UNAVAILABLE");else if(message.contains("schema"))safe.put("category","INVALID_SCHEMA");
+   return safe.isEmpty()?"backend rejected request (body withheld)":safe.toString();
+  }catch(Exception ignored){return "backend rejected request (unstructured body withheld)";}
  }
  private Map<String,Object> message(ModelMessage m){
   Map<String,Object> row=new LinkedHashMap<>();row.put("role",m.role());row.put("content",m.content());

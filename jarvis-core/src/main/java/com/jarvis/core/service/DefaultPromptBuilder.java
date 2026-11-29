@@ -38,6 +38,15 @@ public class DefaultPromptBuilder implements PromptBuilder {
         return systemPrompt()+userGlobalPrompt()+folderSystemPrompt(request)+groundingPolicy(context)+sourceManifest(context)+knowledgeBlock(knowledge==null?KnowledgeContext.empty():knowledge,false)+attachmentBlock(request);
     }
 
+    @Override public String buildConversationPrompt(ChatRequest request,KnowledgeContext knowledge,CognitiveMemoryContext memory,PromptContext sources){
+        var context=sources==null?PromptContext.empty():sources;
+        String identity=ConversationPromptScope.withoutExecutionProcedures(systemPrompt());
+        String settings=userGlobalPrompt()+folderSystemPrompt(request);
+        String grounding=groundingPolicy(context)+sourceManifest(context)+knowledgeBlock(knowledge==null?KnowledgeContext.empty():knowledge,false);
+        LOGGER.info("PROMPT_COMPONENTS stage=conversation-answer identityChars={} settingsChars={} groundingChars={} identityTokens={} settingsTokens={} groundingTokens={}",identity.length(),settings.length(),grounding.length(),com.jarvis.common.ai.ModelContextBudget.tokens(identity),com.jarvis.common.ai.ModelContextBudget.tokens(settings),com.jarvis.common.ai.ModelContextBudget.tokens(grounding));
+        return identity+settings+grounding;
+    }
+
     private static final Logger LOGGER = LoggerFactory.getLogger(DefaultPromptBuilder.class);
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm:ss");
 
@@ -124,7 +133,7 @@ public class DefaultPromptBuilder implements PromptBuilder {
                 conversationMessages,
                 context.sourceCount(),
                 context.totalCharacters(),
-                finalPrompt.length() / 4);
+                com.jarvis.common.ai.ModelContextBudget.tokens(finalPrompt));
         LOGGER.info("[JARVIS][PROMPT_BUILDER] conversationMessagesInjected={} knowledgeDocumentsInjected={} currentMessageDuplicated=false semanticMemoryInjected=false backgroundMemoryAgentEnabled=false",
                 conversationMessages,
                 context.sourceCount());

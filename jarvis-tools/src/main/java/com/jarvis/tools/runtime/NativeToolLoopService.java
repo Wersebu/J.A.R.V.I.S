@@ -319,7 +319,7 @@ public class NativeToolLoopService {
      * @return tool-calling result
      */
     public ToolCallingResult execute(ToolCallingRequest request) {
-        ToolCallingResult result = com.jarvis.common.companion.DelegationRequest.requestedTasks(request.userMessage()) > 0
+        ToolCallingResult result = Boolean.TRUE.equals(request.context().get("semanticOrchestration")) && com.jarvis.common.companion.AgentScope.current()==null || com.jarvis.common.companion.DelegationRequest.requestedTasks(request.userMessage()) > 0
                 ? com.jarvis.common.ai.InferenceProfileContext.call("tool-selection", () -> executeLoop(request))
                 : executeLoop(request);
         // Ground every Spotify playback/control outcome, also for short follow-ups like "next" that name no app.
@@ -3340,7 +3340,10 @@ public class NativeToolLoopService {
         facts.append("Full execution archive: output__read outputId=").append(archive);
         ContextBudget.checkpointHistory(messages,facts.toString(),1);
         compactLargeResultsForProfile(request,messages,tools);
-        if(ContextBudget.estimatedInputTokens(messages,tools,objectMapper)>=inputBudget)throw new AIProviderException("CONTEXT_BUDGET_EXCEEDED: essential instructions exceed remaining input budget");
+        if(ContextBudget.estimatedInputTokens(messages,tools,objectMapper)>=inputBudget){
+            LOGGER.warn("CONTEXT_BUDGET_EXCEEDED stage=NativeToolLoopService engine={} model={} components={}",request.brain().provider(),request.brain().model(),com.jarvis.common.ai.ModelContextBudget.occupancy(messages,tools,inputBudget));
+            throw new AIProviderException("CONTEXT_BUDGET_EXCEEDED: essential instructions exceed remaining input budget");
+        }
     }
 
     private void compactLargeResultsForProfile(ToolCallingRequest request,List<ModelMessage> messages,List<NativeToolDefinition> tools){

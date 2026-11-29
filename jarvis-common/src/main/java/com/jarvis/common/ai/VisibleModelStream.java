@@ -6,6 +6,18 @@ import java.util.function.Consumer;
 /** Streams only an explicit user-facing JSON string from one structured model generation. */
 public final class VisibleModelStream {
     private VisibleModelStream(){}
+    /** One bounded envelope repair, only while no visible content has been released. */
+    public static ModelResponse conversation(AIProvider provider,Brain brain,List<ModelMessage> messages,AIJobType job,Consumer<String> sink,boolean structured){
+        var input=new ArrayList<>(messages);boolean[] published={false};
+        for(int attempt=0;;attempt++)try{
+            return generate(provider,brain,input,job,text->{published[0]=true;sink.accept(text);},metrics->{},structured);
+        }catch(RuntimeException failure){
+            String code=failure.getMessage()==null?"":failure.getMessage();
+            boolean invalid=code.startsWith("Structured visible answer mismatch")||code.startsWith("Incomplete structured answer")||code.startsWith("INVALID_FINAL_ANSWER");
+            if(attempt>=1||published[0]||!invalid)throw failure;
+            input.add(ModelMessage.system("The previous response envelope failed validation and was withheld. Regenerate the complete answer. For JSON use exactly action DIRECT and answer; no NONE or TOOLS action. For native output use only conversation__answer. No external tools were executed; do not claim execution."));
+        }
+    }
     public static ModelResponse generate(AIProvider provider,Brain brain,List<ModelMessage> messages,AIJobType job,Consumer<String> sink){
         return generate(provider,brain,messages,job,sink,metrics->{});
     }

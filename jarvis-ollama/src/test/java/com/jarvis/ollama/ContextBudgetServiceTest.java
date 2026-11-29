@@ -33,4 +33,26 @@ class ContextBudgetServiceTest {
         var service=new ContextBudgetService(new AiContextProperties(24576,2048,0));service.engines(provider);
         assertThat(service.inputBudget(new com.jarvis.common.ai.Brain(com.jarvis.common.ai.BrainType.FAST,"llamacpp","vision.gguf",""),com.jarvis.common.ai.AIJobType.CHAT)).isEqualTo(6912);
     }
+    @Test void annotationCompactionKeepsArgumentValidationAndToolIdentity(){
+        var selection=new com.jarvis.common.ai.InferenceControl.Selection("c","llamacpp","model",java.util.Map.of("contextSize",8192,"parallelSlots",1,"maxOutputTokens",2048));
+        var control=org.mockito.Mockito.mock(com.jarvis.common.ai.InferenceControl.class,org.mockito.Mockito.CALLS_REAL_METHODS);org.mockito.Mockito.when(control.selection()).thenReturn(selection);
+        org.springframework.beans.factory.ObjectProvider<com.jarvis.common.ai.InferenceControl> engines=org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);org.mockito.Mockito.when(engines.getIfAvailable()).thenReturn(control);
+        var service=new ContextBudgetService(new AiContextProperties(8192,2048,0));service.engines(engines);
+        var schema=java.util.Map.<String,Object>of("type","object","properties",java.util.Map.of("action",java.util.Map.of("type","string","enum",java.util.List.of("read","write"),"description","description ".repeat(1000))),"required",java.util.List.of("action"),"additionalProperties",false);
+        var original=new com.jarvis.common.ai.NativeToolDefinition("service__act","Requires explicit authorization for writes",schema);
+        var result=service.prepare(new com.jarvis.common.ai.Brain(com.jarvis.common.ai.BrainType.FAST,"llamacpp","model",""),com.jarvis.common.ai.AIJobType.CHAT,java.util.List.of(com.jarvis.common.ai.ModelMessage.user("Act")),java.util.List.of(original));
+        assertThat(result.tools()).hasSize(1);assertThat(result.tools().getFirst().name()).isEqualTo(original.name());assertThat(result.tools().getFirst().description()).isEqualTo(original.description());
+        assertThat(result.tools().getFirst().parameters()).containsEntry("required",java.util.List.of("action")).containsEntry("additionalProperties",false);
+        var properties=(java.util.Map<?,?>)result.tools().getFirst().parameters().get("properties");assertThat(((java.util.Map<?,?>)properties.get("action")).get("enum")).isEqualTo(java.util.List.of("read","write"));
+    }
+    @Test void absentLegacyOllamaContextDoesNotInvent4096Limit(){
+        var env=new org.springframework.mock.env.MockEnvironment().withProperty("jarvis.inference.physical-context-window","8192");
+        var profiles=new InferenceProfileRegistry(env);var metadata=org.mockito.Mockito.mock(ModelMetadataResolver.class);org.mockito.Mockito.when(metadata.resolve("model")).thenReturn(new ModelMetadataResolver.Metadata("model","digest",131072,0));
+        var control=org.mockito.Mockito.mock(com.jarvis.common.ai.InferenceControl.class,org.mockito.Mockito.CALLS_REAL_METHODS);org.mockito.Mockito.when(control.selection()).thenReturn(new com.jarvis.common.ai.InferenceControl.Selection("legacy","ollama","model",java.util.Map.of()));
+        org.springframework.beans.factory.ObjectProvider<com.jarvis.common.ai.InferenceControl> engines=org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);org.mockito.Mockito.when(engines.getIfAvailable()).thenReturn(control);
+        var service=new ContextBudgetService(new AiContextProperties(8192,2048,0),profiles,metadata);service.engines(engines);
+        try(var scope=service.open(new com.jarvis.common.ai.Brain(com.jarvis.common.ai.BrainType.FAST,"ollama","model",""),com.jarvis.common.ai.AIJobType.CHAT)){
+            assertThat(service.currentPlan().physical()).isEqualTo(8192);assertThat(service.currentPlan().output()).isEqualTo(2048);assertThat(service.currentPlan().input()).isEqualTo(5735);
+        }
+    }
 }

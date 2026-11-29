@@ -29,7 +29,7 @@ class AssistantResponseDeliveryTest {
             .withExecution(new ExecutionPlan(TaskType.CONVERSATION,1,1,false,0,0,BrainType.FAST,"model",ReasoningLevel.LOW,"test"),brain);
     }
     @Test void directOutcomeBypassingModelStageIsPersistedThenPublishedExactlyOnce(){
-        for(String action:List.of("DIRECT","DELEGATE")){
+        for(String action:List.of("DELEGATE")){
             String id=UUID.randomUUID().toString(),answer=action.equals("DIRECT")?"Siemanko!":"Przyjęto zadania. Wyniki pojawią się tutaj.";
             var frames=new ArrayList<CognitiveEvent>();var saved=new ArrayList<ConversationMessage>();var bus=new DefaultCognitiveEventBus(mock(ExecutionTracer.class));
             var memory=mock(ConversationMemoryService.class);doAnswer(i->{saved.add(i.getArgument(1));return null;}).when(memory).addMessage(anyString(),any());
@@ -91,7 +91,7 @@ class AssistantResponseDeliveryTest {
         org.springframework.test.util.ReflectionTestUtils.setField(semantic,"answerEvents",bus);
         var factory=new StaticListableBeanFactory();factory.addBean("orchestrator",semantic);var titles=mock(ConversationTitleService.class);
         var memory=mock(ConversationMemoryService.class);doAnswer(i->{saved.add(i.getArgument(1));return null;}).when(memory).addMessage(anyString(),any());
-        var executor=new CognitivePipelineExecutor(List.of(new AutonomousOrchestrationStage(factory.getBeanProvider(AutonomousOrchestration.class),titles),validation(bus,memory,titles)),bus,mock(PipelineDebugService.class));String id=UUID.randomUUID().toString();
+        var executor=new CognitivePipelineExecutor(List.of(new AutonomousOrchestrationStage(factory.getBeanProvider(AutonomousOrchestration.class),titles),new PipelineStage(){public String name(){return "ModelExecutionStage";}public PipelineContext execute(PipelineContext c){assertTrue(Boolean.TRUE.equals(c.metadata().get("semanticConversationOnly")));return c.withResponse("Pierwszy drugi",null);}},validation(bus,memory,titles)),bus,mock(PipelineDebugService.class));String id=UUID.randomUUID().toString();
         CurrentUserContext.runAs("owner",()->{bus.startRequest(id,"conversation",frames::add);try{executor.execute(context(id));}finally{bus.finishRequest();}});
         assertEquals(List.of("Pierwszy drugi"),frames.stream().filter(e->e.event()==CognitiveEventType.ANSWER_TOKEN).map(CognitiveEvent::message).toList());assertEquals("Pierwszy drugi",saved.getFirst().content());
         verify(provider,times(1)).streamChat(any(),anyList(),anyList(),anyMap(),any(),any());verify(provider,never()).toolChat(any(),anyList(),anyList(),any());

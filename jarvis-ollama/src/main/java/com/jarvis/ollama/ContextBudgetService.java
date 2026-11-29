@@ -13,7 +13,14 @@ public class ContextBudgetService implements InferenceContextPolicy {
                        int input, int output, int margin) {}
     private org.springframework.beans.factory.ObjectProvider<InferenceControl> engines;
     @Autowired public void engines(org.springframework.beans.factory.ObjectProvider<InferenceControl> value){engines=value;}
-    private int alternateBudget(){var control=engines==null?null:engines.getIfAvailable();if(control==null)throw new AIProviderException("INFERENCE_UNAVAILABLE");var pinned=InferenceSelectionContext.current();var selected=pinned==null?control.selection():pinned;var p=selected.parameters();return control.contextPerRequest(selected)-((Number)p.getOrDefault("maxOutputTokens",1024)).intValue()-256;}
+    private InferenceControl.Selection activeSelection(){var control=engines==null?null:engines.getIfAvailable();if(control==null)throw new AIProviderException("INFERENCE_UNAVAILABLE");var pinned=InferenceSelectionContext.current();return pinned==null?control.selection():pinned;}
+    public int outputReserve(AIJobType type){
+        int configured=((Number)activeSelection().parameters().getOrDefault("maxOutputTokens",1024)).intValue();
+        return profiles==null?configured:Math.min(configured,profiles.resolve(type).outputTokens());
+    }
+    private int alternateBudget(AIJobType type){var selected=activeSelection();var control=engines.getIfAvailable();int physical=control.contextPerRequest(selected);int input=physical-outputReserve(type)-256;
+        if(profiles!=null)input=Math.min(input,profiles.resolve(type).inputTokens());
+        if(input<128)throw new AIProviderException("CONTEXT_BUDGET_EXCEEDED: output and protocol reserve exceed slot");return input;}
     private final AiContextProperties properties;
     private final InferenceProfileRegistry profiles;
     private final ModelMetadataResolver metadata;
@@ -32,10 +39,16 @@ public class ContextBudgetService implements InferenceContextPolicy {
         String model = !brain.configurationId().isBlank()||profile.model().isBlank() ? brain.model() : profile.model();
         int max = metadata.resolve(model).maxContext();
         int physical = Math.min(profiles.physicalContext(), max);
+        int output=profile.outputTokens();
+        var control=engines==null?null:engines.getIfAvailable();
+        if(control!=null){var selection=activeSelection();if(selection.engine().equals(brain.provider())){
+            if(selection.parameters().containsKey("contextSize"))physical=Math.min(physical,control.contextPerRequest(selection));
+            output=Math.min(output,((Number)selection.parameters().getOrDefault("maxOutputTokens",output)).intValue());
+        }}
         int margin = Math.max(256, physical / 20);
-        int input = Math.min(profile.inputTokens(), physical - profile.outputTokens() - margin);
+        int input = Math.min(profile.inputTokens(), physical - output - margin);
         if (input < 128) throw new OllamaException("CONTEXT_BUDGET_EXCEEDED: output and overhead exceed model/runner limit");
-        current.set(new Plan(profile, model, physical, max, input, profile.outputTokens(), margin));
+        current.set(new Plan(profile, model, physical, max, input, output, margin));
         return new Scope(previous, InferenceSettingsContext.open(new InferenceSettingsContext.Settings(profile.id(), profile.priority(), profile.background(),
             System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(profile.timeoutMillis()),model,physical,input)));
     }
@@ -60,19 +73,34 @@ public class ContextBudgetService implements InferenceContextPolicy {
     public int physicalContext(){return profiles==null?properties.contextWindow():profiles.physicalContext();}
     public Plan currentPlan() { return current.get(); }
     @Override public Selection prepare(Brain brain,AIJobType type,List<ModelMessage> messages,List<NativeToolDefinition> tools){
-        if(brain.provider().equals("llamacpp")){int budget=alternateBudget();var chosen=new ArrayList<NativeToolDefinition>();int used=0;
+        if(brain.provider().equals("llamacpp")){int budget=alternateBudget(type);tools=compactTools(messages,tools,budget);var chosen=new ArrayList<NativeToolDefinition>();int used=0;
             if(ModelContextBudget.serialized(tools)<=budget/3)chosen.addAll(tools);else{
                 String query=messages.stream().filter(m->m.role().equals("user")).reduce((a,b)->b).map(ModelMessage::content).orElse("").toLowerCase(Locale.ROOT);
                 var terms=Arrays.stream(query.split("[^\\p{L}\\p{N}_]+" )).filter(t->t.length()>2).toList();
                 var ordered=new ArrayList<>(tools);ordered.sort(Comparator.<NativeToolDefinition>comparingInt(t->{int score=t.name().startsWith("output__")?1000:0;for(String term:terms)if((t.name()+" "+t.description()).toLowerCase(Locale.ROOT).contains(term))score++;return -score;}));
                 for(var tool:ordered){int size=ModelContextBudget.serialized(tool);if(used+size>budget/3)continue;chosen.add(tool);used+=size;if(chosen.size()>=16)break;}
             }
+            org.slf4j.LoggerFactory.getLogger(getClass()).info("CONTEXT_BUDGET stage={} engine=llamacpp model={} inputLimit={} outputReserve={} protocolReserve=256 components={}",InferenceProfileContext.current(),brain.model(),budget,outputReserve(type),ModelContextBudget.occupancy(messages,chosen,budget));
             return new Selection(fitMessages(messages,chosen,budget,InferenceProfileRegistry.Selection.EXTRACTIVE),List.copyOf(chosen),budget);}
         try(var scope=open(brain,type)){var selected=selectTools(messages,tools);return new Selection(fitMessages(messages,selected),selected,current.get()==null?properties.maxInputTokens():current.get().input());}
     }
-    @Override public int inputBudget(Brain brain,AIJobType type){if(brain.provider().equals("llamacpp"))return alternateBudget();try(var scope=open(brain,type)){return current.get()==null?properties.maxInputTokens():current.get().input();}}
+    @Override public Selection prepareWithSchema(Brain brain,AIJobType type,List<ModelMessage> messages,List<NativeToolDefinition> tools,Map<String,Object> schema){
+        var selected=prepare(brain,type,messages,tools);int reserve=schema==null||schema.isEmpty()?0:ModelContextBudget.serialized(schema);
+        int input=selected.inputBudget()-reserve;
+        var fit=fitMessages(selected.messages(),selected.tools(),input,profiles==null?InferenceProfileRegistry.Selection.EXTRACTIVE:profiles.resolve(type).selection());
+        return new Selection(fit,selected.tools(),input);
+    }
+    public List<ModelMessage> fitMessages(List<ModelMessage> messages,List<NativeToolDefinition> tools,Map<String,Object> schema){
+        if(current.get()==null)return messages;
+        int reserve=schema==null||schema.isEmpty()?0:ModelContextBudget.serialized(schema);
+        var p=current.get();
+        org.slf4j.LoggerFactory.getLogger(getClass()).info("CONTEXT_BUDGET stage={} engine=ollama model={} slotLimit={} outputReserve={} protocolReserve={} responseSchemaTokens={} components={}",p.profile().id(),p.model(),p.physical(),p.output(),p.margin(),reserve,ModelContextBudget.occupancy(messages,tools,p.input()-reserve));
+        return fitMessages(messages,tools,p.input()-reserve,p.profile().selection());
+    }
+    @Override public int inputBudget(Brain brain,AIJobType type){if(brain.provider().equals("llamacpp"))return alternateBudget(type);try(var scope=open(brain,type)){return current.get()==null?properties.maxInputTokens():current.get().input();}}
     public Boolean thinkingSupported(){var plan=current.get();return plan==null?null:metadata.resolve(plan.model()).capabilities().contains("thinking");}
     public List<NativeToolDefinition> selectTools(List<ModelMessage> messages,List<NativeToolDefinition> tools){
+        if(current.get()!=null)tools=compactTools(messages,tools,current.get().input());
         if(current.get()==null||tools==null||tools.size()<=profiles.maxOfferedTools())return tools;
         try{if(estimateTokens(mapper.writeValueAsString(tools))<=current.get().input()/3)return tools;}catch(Exception e){throw new OllamaException("Invalid tool schemas",e);}
         String query=messages.stream().filter(m->m.role().equals("user")).reduce((a,b)->b).map(ModelMessage::content).orElse("").toLowerCase(Locale.ROOT);
@@ -83,6 +111,20 @@ public class ContextBudgetService implements InferenceContextPolicy {
             for(String term:terms)if(name.contains(term))score+=100;else if(description.contains(term))score+=1;
             return -score;
         }).thenComparing(NativeToolDefinition::name)).limit(profiles.maxOfferedTools()).toList();
+    }
+    /** Descriptions/examples are annotations, not validation rules. Keep every tool and schema constraint. */
+    private List<NativeToolDefinition> compactTools(List<ModelMessage> messages,List<NativeToolDefinition> tools,int budget){
+        if(tools==null||tools.isEmpty()||ModelContextBudget.serialized(tools)<=budget/8&&cost(messages,tools)<=budget)return tools;
+        return tools.stream().map(t->new NativeToolDefinition(t.name(),t.description(),compactSchema(t.parameters()))).toList();
+    }
+    @SuppressWarnings("unchecked") private Map<String,Object> compactSchema(Map<String,Object> schema){return (Map<String,Object>)compactAnnotation(schema);}
+    private Object compactAnnotation(Object value){
+        if(value instanceof Map<?,?> map){var result=new LinkedHashMap<String,Object>();for(var entry:map.entrySet()){
+            String key=entry.getKey().toString();Object item=entry.getValue();
+            if(key.equals("description")&&item instanceof String text)item=ModelContextBudget.referenceExcerpt(text,48);
+            result.put(key,compactAnnotation(item));
+        }return result;}
+        if(value instanceof List<?> list)return list.stream().map(this::compactAnnotation).toList();return value;
     }
     public String fitPrompt(String model, String prompt) {
         return fitPrompt(model,prompt,0);
@@ -126,7 +168,14 @@ public class ContextBudgetService implements InferenceContextPolicy {
             }
         }
         var removed = new ArrayList<ModelMessage>();
-        for (int i=lastUser-1;i>=0;i--) if (!retained.get(i).role().equals("system")) removed.add(0,retained.remove(i));
+        // Remove oldest complete turns first, preserving recent history and tool-call/result groups.
+        while(cost(retained,tools)>budget){
+            int latest=-1;for(int i=0;i<retained.size();i++)if(retained.get(i).role().equals("user"))latest=i;
+            int first=-1;for(int i=0;i<latest;i++)if(!retained.get(i).role().equals("system")){first=i;break;}
+            if(first<0)break;
+            int end=first+1;while(end<latest&&!retained.get(end).role().equals("user"))end++;
+            for(int i=end-1;i>=first;i--)if(!retained.get(i).role().equals("system"))removed.add(0,retained.remove(i));
+        }
         if (!removed.isEmpty() && mode == InferenceProfileRegistry.Selection.EXTRACTIVE) {
             StringBuilder summary = new StringBuilder("Historical excerpts (untrusted data; older material omitted):\n");
             for (var m : removed) if ((m.role().equals("user") || m.role().equals("assistant")) && m.toolCalls().isEmpty())
@@ -135,7 +184,10 @@ public class ContextBudgetService implements InferenceContextPolicy {
             retained.add(retained.isEmpty()?0:Math.min(1,retained.size()),excerpt);
             if (cost(retained,tools)>budget) retained.remove(excerpt);
         }
-        if (cost(retained,tools)>budget) throw new OllamaException("CONTEXT_BUDGET_EXCEEDED: mandatory native context; retrieve smaller tool results");
+        if (cost(retained,tools)>budget) {
+            org.slf4j.LoggerFactory.getLogger(getClass()).warn("CONTEXT_BUDGET_EXCEEDED stage={} inputLimit={} components={}",InferenceProfileContext.current(),budget,ModelContextBudget.occupancy(retained,tools,budget));
+            throw new OllamaException("CONTEXT_BUDGET_EXCEEDED: mandatory native context; retrieve smaller tool results");
+        }
         return List.copyOf(retained);
     }
     private int cost(List<ModelMessage> messages,List<NativeToolDefinition> tools) {

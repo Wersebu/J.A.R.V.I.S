@@ -340,7 +340,7 @@ public class OllamaProvider implements AIProvider, VisionDescriptionProvider {
         try (var profileScope = contextBudgetService.open(brain, jobType); var deadline = new InferenceDeadline()) {
             brain = profileScope.brain(brain);
             tools = contextBudgetService.selectTools(messages, tools);
-            messages = contextBudgetService.fitMessages(messages, tools);
+            messages = contextBudgetService.fitMessages(messages, tools,schema);
             LOGGER.info("[JARVIS][requestId={}][OLLAMA] NATIVE_TOOL_CHAT_PREPARING model={} tools={}",
                     requestId, brain.model(), tools == null ? 0 : tools.size());
             publishCognitive(jobType, CognitiveEventType.MODEL_REQUEST_STARTED, "REQUESTING",

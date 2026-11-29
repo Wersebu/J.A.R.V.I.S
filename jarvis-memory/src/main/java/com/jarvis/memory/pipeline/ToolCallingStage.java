@@ -92,6 +92,7 @@ public class ToolCallingStage implements PipelineStage {
 
     @Override
     public PipelineContext execute(PipelineContext context) {
+        if(Boolean.TRUE.equals(context.metadata().get("semanticConversationOnly")))return context;
         Optional<MainModelAction> responseToolRequest = responseToolRequest(context);
         if (context.response() != null && !context.response().isBlank() && responseToolRequest.isEmpty()) {
             return context;

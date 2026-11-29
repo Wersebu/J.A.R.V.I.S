@@ -8,6 +8,7 @@ import com.jarvis.common.memory.CognitiveMemoryContext;
  * Composes prompts sent to AI providers.
  */
 public interface PromptBuilder {
+    default String buildConversationPrompt(ChatRequest request,KnowledgeContext knowledge,CognitiveMemoryContext memory,PromptContext sources){return buildRoutingPrompt(request,knowledge,memory,sources);}
     /** Identity, settings and grounded data for native messages; current turn/history travel separately. */
     default String buildRoutingPrompt(ChatRequest request,KnowledgeContext knowledge,CognitiveMemoryContext memory,PromptContext sources){return buildPrompt(request,knowledge,memory,sources);}
 

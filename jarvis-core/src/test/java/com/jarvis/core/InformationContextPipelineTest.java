@@ -45,7 +45,7 @@ class InformationContextPipelineTest extends MultiEngineCognitivePipelineTest {
    List<String> families=caseId==4?List.of("weather","exchange","gmail"):List.of(family);
    doAnswer(i->{modelCalls.incrementAndGet();List<ModelMessage> messages=i.getArgument(1);List<NativeToolDefinition> offered=i.getArgument(2);maxContext.accumulateAndGet(ModelContextBudget.total(messages,offered),Math::max);
 
-    return new ModelResponse(json.writeValueAsString(Map.of("action","TOOLS","answer","","families",families)),"",List.of(),"stop",new ModelUsage(100,20,120));
+    return new ModelResponse(json.writeValueAsString(Map.of("action","TOOLS","answer","","families",families,"operations",firstCalls.stream().map(ModelToolCall::name).toList())),"",List.of(),"stop",new ModelUsage(100,20,120));
    }).when(active).streamChat(any(),anyList(),anyList(),anyMap(),any(),any());
    doAnswer(i->{List<NativeToolDefinition> offered=i.getArgument(2);if(offered.stream().anyMatch(t->t.name().equals("conversation__title")))return new ModelResponse("Information lookup","",List.of(),"stop",new ModelUsage(10,5,15));
     modelCalls.incrementAndGet();List<ModelMessage> messages=i.getArgument(1);int occupancy=ModelContextBudget.total(messages,offered);maxContext.accumulateAndGet(occupancy,Math::max);assertThat(occupancy).isLessThan(8192-1024);
@@ -68,7 +68,7 @@ class InformationContextPipelineTest extends MultiEngineCognitivePipelineTest {
  List<ModelToolCall> calls(int which,int round){var out=new ArrayList<ModelToolCall>();
   if(which==0||which==1||which==4)out.add(new ModelToolCall("weather-"+round,"weather__get",which==1?Map.of("location","Warszawa","mode","daily","date","tomorrow","days",1):Map.of("location","Warszawa")));
   if(which==2||which==4)out.add(new ModelToolCall("exchange-"+round,"exchange__rate",Map.of("currency","USD")));
-  if(which==3||which==4)out.add(new ModelToolCall("mail-"+round,"gmail__list",Map.of("limit",5)));
+  if(which==3||which==4)out.add(new ModelToolCall("mail-"+round,"gmail__search",Map.of("query","in:inbox","limit",5)));
   if(which>=5)out.add(new ModelToolCall("page-"+round,"web__read_web_page",Map.of("url","https://example.org/evidence/"+round)));
   return out;
  }

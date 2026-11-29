@@ -4,5 +4,6 @@ import java.util.List;
 public interface InferenceContextPolicy {
     record Selection(List<ModelMessage> messages,List<NativeToolDefinition> tools,int inputBudget){}
     Selection prepare(Brain brain,AIJobType type,List<ModelMessage> messages,List<NativeToolDefinition> tools);
+    default Selection prepareWithSchema(Brain brain,AIJobType type,List<ModelMessage> messages,List<NativeToolDefinition> tools,java.util.Map<String,Object> schema){return prepare(brain,type,messages,tools);}
     int inputBudget(Brain brain,AIJobType type);
 }

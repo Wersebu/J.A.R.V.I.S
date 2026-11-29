@@ -82,17 +82,18 @@ public class PromptBuilderStage implements PipelineStage {
         }
         long durationMs = Duration.between(startedAt, Instant.now()).toMillis();
         LOGGER.info("[JARVIS] Prompt built characters={} estimatedTokens={} conversationMessages={} documents={}",
-                prompt.length(), prompt.length() / 4, context.conversation().size(), context.knowledgeContext().sourceCount());
+                prompt.length(), com.jarvis.common.ai.ModelContextBudget.tokens(prompt), context.conversation().size(), context.knowledgeContext().sourceCount());
         cognitiveEventBus.publish(CognitiveEventType.PROMPT_BUILD_FINISHED, "FINISHED", "Prompt built", null, Map.of(
                 "promptBuildTimeMs", durationMs,
                 "promptCharacters", prompt.length(),
-                "estimatedPromptTokens", prompt.length() / 4
+                "estimatedPromptTokens", com.jarvis.common.ai.ModelContextBudget.tokens(prompt)
         ));
         return context.withPromptContext(promptContext)
                 .withPrompt(prompt)
                 .withMetadata("nativeSystemPrompt",nativePrompt)
+                .withMetadata("conversationSystemPrompt",promptBuilder.buildConversationPrompt(context.request(),context.knowledgeContext(),context.memoryContext(),promptContext))
                 .withMetadata("promptBuildTimeMs", durationMs)
-                .withMetadata("estimatedPromptTokens", prompt.length() / 4)
+                .withMetadata("estimatedPromptTokens", com.jarvis.common.ai.ModelContextBudget.tokens(prompt))
                 .withMetadata("responseMode", promptContext.responseMode().name())
                 .withMetadata("personalQuery", promptContext.personalQueryAnalysis().personalQuery());
     }

@@ -91,16 +91,32 @@ class SemanticOrchestratorTest {
     }
 
 
-    @Test void mainIdentityAndKnowledgeArePresentInTheSingleDirectGeneration(){
+    @Test void routingExcludesMainIdentityAndKnowledge(){
         var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"DIRECT\",\"answer\":\"Dzień dobry.\",\"families\":[]}"));
         var context=new AutonomousOrchestration.Context("Cześć",List.of(),List.of(),List.of(),List.of(),"IDENTITY_FROM_MARKDOWN USER_PROMPT FOLDER_PROMPT KNOWLEDGE_FILES HISTORY");
         assertEquals("DIRECT",engine.orchestrate("owner","conversation","identity",context,brain).action());
-        var messages=org.mockito.ArgumentCaptor.forClass(List.class);verify(provider,times(1)).toolChat(any(),messages.capture(),anyList(),any());assertTrue(((ModelMessage)messages.getValue().getFirst()).content().contains("IDENTITY_FROM_MARKDOWN USER_PROMPT FOLDER_PROMPT KNOWLEDGE_FILES HISTORY"));
+        var messages=org.mockito.ArgumentCaptor.forClass(List.class);verify(provider,times(1)).toolChat(any(),messages.capture(),anyList(),any());assertFalse(((ModelMessage)messages.getValue().getFirst()).content().contains("IDENTITY_FROM_MARKDOWN USER_PROMPT FOLDER_PROMPT KNOWLEDGE_FILES HISTORY"));
         verify(tasks,never()).submitOrchestration(any(),any(),any(),any(),anyList(),anySet());
     }
     @Test void completeRoutingIsChosenBeforeAnyExecutableTool(){
         var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"TOOLS\",\"answer\":\"\",\"families\":[\"fx\"]}"));
         var outcome=engine.orchestrate("owner","conversation","native","Sprawdź kurs USD",brain);assertEquals("TOOLS",outcome.action());assertNull(outcome.firstResponse());assertTrue(outcome.tools().contains("fx__quote"));
         var offered=org.mockito.ArgumentCaptor.forClass(List.class);verify(provider).toolChat(any(),anyList(),offered.capture(),any());assertEquals(1,offered.getValue().size());assertEquals("orchestration__decide",((NativeToolDefinition)offered.getValue().getFirst()).name());
+    }
+    @Test void emptyDirectAnswerIsValidClassification(){
+        var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"DIRECT\",\"answer\":\"\",\"families\":[],\"deliverables\":[]}"));
+        assertEquals("DIRECT",engine.orchestrate("owner","c","empty","Explain recursion",brain).action());
+        verify(tasks,never()).submitOrchestration(anyString(),anyString(),anyString(),anyString(),anyList(),anySet());
+    }
+    @Test void repairIncludesRejectedDecisionAndDoesNotTrustUnexecutedFamilies(){
+        var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"DIRECT\",\"answer\":\"Invented quote\",\"families\":[\"fx\"],\"deliverables\":[]}"),response("{\"action\":\"TOOLS\",\"answer\":\"\",\"families\":[\"fx\"],\"deliverables\":[]}"));
+        assertEquals("TOOLS",engine.orchestrate("owner","c","repair","Check USD",brain).action());
+        var messages=org.mockito.ArgumentCaptor.forClass(List.class);verify(provider,times(2)).toolChat(any(),messages.capture(),anyList(),any());
+        assertTrue(((ModelMessage)messages.getAllValues().getLast().getLast()).content().contains("Invented quote"));
+    }
+    @Test void exactOperationMustBelongToSelectedFamilyAndMode(){
+        var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"TOOLS\",\"answer\":\"\",\"families\":[\"fx\"],\"operations\":[\"fx__invented_write\"],\"deliverables\":[]}"));
+        assertThrows(IllegalStateException.class,()->engine.orchestrate("owner","c","unauthorized","Read rate",brain));verify(provider,times(3)).toolChat(any(),anyList(),anyList(),any());
+        verify(tasks,never()).submitOrchestration(anyString(),anyString(),anyString(),anyString(),anyList(),anySet());assertTrue(store.documents("owner","semantic-route-v2","").isEmpty());
     }
 }

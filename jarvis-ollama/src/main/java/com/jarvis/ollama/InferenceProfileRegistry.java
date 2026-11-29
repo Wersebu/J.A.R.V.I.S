@@ -28,7 +28,7 @@ public class InferenceProfileRegistry implements org.springframework.beans.facto
         int input = switch (id) { case "orchestration" -> 16384; case "conversation-title" -> 2048; case "memory-extraction", "memory-decision" -> 4096;
             case "agent-execution", "planning", "research", "dreaming", "tool-selection" -> 8192; case "coding" -> 16384; case "acknowledgment", "progress" -> 1024; default -> Integer.MAX_VALUE; };
         int output = switch (id) { case "warmup" -> 16; case "conversation-title" -> 128; case "acknowledgment", "progress" -> 96;
-            case "memory-extraction", "memory-decision", "dreaming", "tool-selection" -> 768; case "planning" -> 1024; case "coding" -> 4096; default -> 2048; };
+            case "memory-extraction", "memory-decision", "dreaming", "tool-selection" -> 768; case "planning", "orchestration" -> 1024; case "coding" -> 4096; default -> 2048; };
         boolean background = !id.equals("orchestration")&&!id.equals("main-conversation") && !id.startsWith("tool-");
         background |= InferencePriorityContext.effective(type) == AIJobType.BACKGROUND || type == AIJobType.MEMORY_AGENT;
         String prefix = "profiles." + id + ".";
