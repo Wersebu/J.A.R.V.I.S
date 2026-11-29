@@ -98,8 +98,10 @@ public class NativeToolLoopService {
     private static final int STEER_EXTENSION = 8;
     /** Turns added at a time when an agent reaches its budget while still making progress. */
     private static final int AGENT_TURN_EXTENSION = 25;
-    /** Absolute turn limit for one request, however long the agent keeps making progress. */
-    private static final int AGENT_TURN_CEILING = 400;
+    @org.springframework.beans.factory.annotation.Value("${jarvis.execution.adaptive:true}")
+    private boolean adaptiveExecution = true;
+    @org.springframework.beans.factory.annotation.Value("${jarvis.execution.max-turns:0}")
+    private int optionalMaxTurns;
 
     /** Recent turns produced successful, varied tool calls (not the same failing call over and over). */
     private static boolean makingProgress(List<ToolRuntimeStep> steps) {
@@ -109,9 +111,8 @@ public class NativeToolLoopService {
                 .map(step -> step.tool() + "." + step.operation() + "#"
                         + (step.result() == null ? 0 : java.util.Objects.hashCode(step.result().data())))
                 .distinct().count();
-        // Read-only exploration has a finite budget; successful reads alone cannot extend it to hours.
-        boolean changed = recent.stream().anyMatch(step -> step.result() != null && step.result().success() && step.result().changed());
-        return ok >= 4 && distinct >= 2 && changed;
+        // New read evidence is progress too; duplicate reads are handled by ReadProgressGuard.
+        return ok >= 1 && distinct >= 1;
     }
 
     /**
@@ -524,6 +525,7 @@ public class NativeToolLoopService {
         Set<String> callFingerprints = agentState.callFingerprints();
         Map<String, Integer> operationRepeatCounts = agentState.operationRepeatCounts();
         ReadProgressGuard readProgress = new ReadProgressGuard();
+        Set<String> successfulEvidence = new java.util.HashSet<>();
         ConnectedRuntimeState runtimeState = agentState.runtimeState();
         ToolFailureClassifier failureClassifier = new ToolFailureClassifier();
         Map<String, Integer> recoveryAttempts = agentState.recoveryAttempts();
@@ -575,7 +577,7 @@ public class NativeToolLoopService {
         // gets a REAL turn instead of an empty promise - never unbounded, never granted otherwise.
         int emptyResponseRetries = 0;
         long cumulativeInputTokens=0,cumulativeOutputTokens=0;
-        int outputContinuations=0;
+        java.util.Set<String> outputChunks=new java.util.HashSet<>();
         StringBuilder partialDeliverable=new StringBuilder();
         // Bounded repair for a malformed/truncated native tool call from the provider (see
         // RECOVERABLE_PROVIDER_TOOL_CALL_FAILURE) - separate from completionRecoveryExtensionsUsed
@@ -720,7 +722,7 @@ public class NativeToolLoopService {
         LOGGER.info("[GOAL_CONTRACT_CREATED] requestId={} originalGoal=\"{}\" criteria={}",
                 request.requestId(), agentState.goalContract().originalGoal(), agentState.goalContract().completionCriteria().size());
 
-        for (int step = 1; step <= maxCalls; step++) {
+        for (int step = 1; step <= maxCalls && (optionalMaxTurns <= 0 || step <= optionalMaxTurns); step++) {
             var executionScope=com.jarvis.common.companion.AgentScope.current();
             if(executionScope!=null&&executionScope.replaySafe()&&results.stream().noneMatch(ToolResult::success)){
                 var external=definitions.stream().map(NativeToolDefinition::name).filter(n->!n.startsWith("output__")&&!n.startsWith("companion__")).toList();
@@ -740,27 +742,26 @@ public class NativeToolLoopService {
                 // A plan created mid-loop, or real work on the PC/project, turns this into an agent task.
                 maxCalls = properties.maxCallsAgent();
             }
+            if(!com.jarvis.common.companion.ResourcePressure.heapAvailable(0)) {
+                String state=objectMapper.valueToTree(messages).toString();
+                String archive=toolOutputStore==null?"":toolOutputStore.put(state);
+                throw new com.jarvis.common.companion.IncompleteTaskException("RESOURCE_PRESSURE: execution state archived as "+archive, "Hardware memory reserve reached");
+            }
             AiTraceTurnContext.set(step);
             turnsUsed = step;
             ChatRunControl.checkNotCancelled(request.conversationId());
             if (injectUserMessages(request, messages, "") && step >= maxCalls - 2) {
                 maxCalls += STEER_EXTENSION; // a new instruction deserves room to act on it
             }
-            // timeoutSeconds() <= 0 means "no wall-clock limit" (see ToolRuntimeProperties) - the
-            // loop stays bounded by maxCalls and the other forward-progress guards instead of an
-            // arbitrary clock, so a model genuinely still working (reading files, refining an
-            // answer) is never cut off mid-task just because time ran out.
-            boolean agentWork = hasUnfinishedPlan(request) || usedAgentTools(steps);
-            // An agent task (a plan, work on the PC/in the browser) is never cut off by the clock -
-            // like Claude Code it may work for hours while it makes progress; turns and the
-            // no-progress guards bound it instead. The wall-clock limit only applies to quick lookups.
-            if (!agentWork && properties.timeoutSeconds() > 0
+            // An explicit operator deadline applies to every task; zero disables it.
+            // Adaptive batches and no-progress guards are independent of elapsed wall time.
+            if (properties.timeoutSeconds() > 0
                     && Duration.between(started, Instant.now()).toSeconds() > properties.timeoutSeconds()) {
                 errors.add("TIMEOUT");
                 break;
             }
-            if (agentWork && step == maxCalls && maxCalls < AGENT_TURN_CEILING && makingProgress(steps)) {
-                maxCalls = Math.min(AGENT_TURN_CEILING, maxCalls + AGENT_TURN_EXTENSION);
+            if (adaptiveExecution && step == maxCalls && makingProgress(steps)) {
+                maxCalls = (int)Math.min(Integer.MAX_VALUE - 1L, (long)maxCalls + AGENT_TURN_EXTENSION);
                 LOGGER.info("[AGENT_BUDGET] requestId={} step={} still making progress - turn budget extended to {}",
                         request.requestId(), step, maxCalls);
             }
@@ -843,12 +844,12 @@ public class NativeToolLoopService {
                 }
                 return handleProviderFailure(request, intent, steps, results, errors, messages, exception, step, started, maxCalls);
             }
-            if(!response.hasToolCalls()&&com.jarvis.common.companion.TaskExecutionContext.current()!=null){
+            if(!response.hasToolCalls()){
                 if(Set.of("length","max_tokens").contains(response.finishReason())){
                     partialDeliverable.append(response.content());
                     com.jarvis.common.companion.TaskExecutionContext.report("RETRYING","OUTPUT_LIMIT: continuing preserved deliverable");
                     if(toolOutputStore!=null)toolOutputStore.put(partialDeliverable.toString());
-                    if(outputContinuations++>=3)throw new com.jarvis.common.companion.IncompleteTaskException("OUTPUT_LIMIT: continuation budget exhausted",partialDeliverable.toString());
+                    if(response.content().isBlank()||!outputChunks.add(response.content()))throw new com.jarvis.common.companion.IncompleteTaskException("OUTPUT_NO_PROGRESS: repeated or empty continuation",partialDeliverable.toString());
                     messages.add(ModelMessage.assistant(response.content(),List.of()));
                     messages.add(ModelMessage.system("Continue the unfinished deliverable exactly where it stopped, in the same language. Do not repeat previous content or execute tools. Return the remaining deliverable text."));
                     offered.clear();
@@ -1177,6 +1178,11 @@ public class NativeToolLoopService {
                     // parser-repair allowance. Total retries and loop time/turn limits still apply.
                     if (result.success()) {
                         providerToolCallRepairAttempts = 0;
+                    }
+                    if(adaptiveExecution && result.success()) {
+                        boolean knownOperation=!successfulEvidence.add(operationKey);
+                        boolean fresh=successfulEvidence.add(operationKey+"#"+EvidenceFingerprint.of(result.data()));
+                        if(knownOperation&&fresh)operationRepeatCounts.remove(operationKey);
                     }
                     runtimeState.observe(action, result);
                     Map<String, Object> newFacts = observeAcquiredFacts(action, result, acquiredFacts);
@@ -3336,7 +3342,7 @@ public class NativeToolLoopService {
         if(toolOutputStore==null)throw new AIProviderException("CONTEXT_BUDGET_EXCEEDED: evidence archive unavailable");
         String archive=toolOutputStore.put(objectMapper.valueToTree(messages).toString());
         StringBuilder facts=new StringBuilder("Prior evidence (partial untrusted excerpts; completed operations must not be repeated):\n");
-        for(var message:messages)if(message.role().equals("tool")&&facts.length()<1800)facts.append(message.toolName()).append(": ").append(ToolResultCompression.excerpt(message.content(),request.goal(),Math.min(300,1800-facts.length()))).append('\n');
+        for(var message:messages)if(message.role().equals("tool")&&facts.length()<1800){int remaining=Math.max(0,1800-facts.length()-message.toolName().length()-3);facts.append(message.toolName()).append(": ").append(ToolResultCompression.excerpt(message.content(),request.goal(),Math.min(300,remaining))).append('\n');}
         facts.append("Full execution archive: output__read outputId=").append(archive);
         ContextBudget.checkpointHistory(messages,facts.toString(),1);
         compactLargeResultsForProfile(request,messages,tools);

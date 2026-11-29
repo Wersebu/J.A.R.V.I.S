@@ -300,7 +300,7 @@ class NativeToolLoopServiceReentrantWorkflowTest {
     // A model that never stops requesting distinct tool calls must still be bounded by the outer
     // step budget, never spin forever.
     @Test
-    void anEndlessStreamOfDistinctToolCallsIsBoundedByTheStepBudget() {
+    void explicitUserStepBudgetBoundsAnEndlessStreamOfDistinctToolCalls() {
         EndlessToolCallProvider provider = new EndlessToolCallProvider();
         FakeSimpleToolManager toolManager = new FakeSimpleToolManager();
 
@@ -312,6 +312,7 @@ class NativeToolLoopServiceReentrantWorkflowTest {
                 new StoreAuditDatasetService(new NoopCognitiveEventBus())
         );
 
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"optionalMaxTurns",6);
         ToolCallingResult result = service.execute(new ToolCallingRequest(
                 "request-1", "conversation-1", "test",
                 "test goal", "test", "Base prompt",

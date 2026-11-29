@@ -110,6 +110,11 @@ public class DefaultToolCallingRuntime implements ToolCallingRuntime {
                 objectMapper, null);
     }
 
+    @org.springframework.beans.factory.annotation.Value("${jarvis.execution.adaptive:true}")
+    private boolean adaptiveExecution = true;
+    @org.springframework.beans.factory.annotation.Value("${jarvis.execution.max-turns:0}")
+    private int optionalMaxTurns;
+
     @Override
     public ToolCallingResult execute(ToolCallingRequest request) {
         if (properties.isNativeRuntime()) {
@@ -135,6 +140,8 @@ public class DefaultToolCallingRuntime implements ToolCallingRuntime {
             maxCalls = Math.max(maxCalls, 8);
         }
         int failures = 0;
+        java.util.Set<String> evidence = new java.util.HashSet<>();
+        int stagnant = 0;
         String observation = "";
 
         LOGGER.info("[TOOL_LOOP] requestId={} intent={} mode={}", request.requestId(), intent, request.knowledgeMode());
@@ -142,7 +149,9 @@ public class DefaultToolCallingRuntime implements ToolCallingRuntime {
                 Map.of("intent", intent.name(), "mode", request.knowledgeMode().name(), "decisionOwner", "LLM"));
 
         try {
-            for (int step = 1; step <= maxCalls; step++) {
+            for (int step = 1; step <= maxCalls && (optionalMaxTurns <= 0 || step <= optionalMaxTurns); step++) {
+                com.jarvis.common.run.ChatRunControl.checkNotCancelled(request.conversationId());
+                if(!com.jarvis.common.companion.ResourcePressure.heapAvailable(0)){errors.add("RESOURCE_PRESSURE");break;}
                 // timeoutSeconds() <= 0 means "no wall-clock limit" (see ToolRuntimeProperties).
                 if (properties.timeoutSeconds() > 0
                         && Duration.between(started, Instant.now()).toSeconds() > properties.timeoutSeconds()) {
@@ -283,6 +292,13 @@ public class DefaultToolCallingRuntime implements ToolCallingRuntime {
                     result = enrichWebSearchQuality(request, result, step);
                 }
                 results.add(result);
+                boolean fresh = result.success() && evidence.add(result.tool()+"/"+result.operation()+"/"+EvidenceFingerprint.of(result.data()));
+                stagnant = fresh ? 0 : stagnant + 1;
+                if (adaptiveExecution && stagnant >= properties.maxConsecutiveOperationRepeats()) {
+                    errors.add("NO_TOOL_PROGRESS");
+                    break;
+                }
+                if (adaptiveExecution && fresh && step == maxCalls) maxCalls = (int)Math.min(Integer.MAX_VALUE - 1L, (long)maxCalls + 25);
                 steps.add(new ToolRuntimeStep(step, "TOOL_CALL", action.tool(), action.operation(),
                         result.success() ? "OK" : "FAILED", result));
                 publish(request, CognitiveEventType.TOOL_EXECUTION_FINISHED, result.success() ? "FINISHED" : "FAILED",

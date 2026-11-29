@@ -32,6 +32,7 @@ public final class ToolResultCompression {
   return node;
  }
  public static String excerpt(String text,String query,int chars){
+  if(chars<=0 || text==null)return "";
   String clean=text.matches("(?is).*<(?:html|body|nav|script|div)\\b.*")?text.replaceAll("(?is)<(script|style|nav|footer|header|aside)\\b[^>]*>.*?</\\1>"," ").replaceAll("(?is)<[^>]+>"," "):text;
   if(clean.length()<=chars)return clean;
   var terms=Arrays.stream(query.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+" )).filter(t->t.length()>2).distinct().toList();

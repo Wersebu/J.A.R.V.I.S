@@ -18,7 +18,7 @@ public final class InferenceDeadline implements AutoCloseable {
     public InferenceDeadline() {
         CURRENT.set(this);
         var settings=InferenceSettingsContext.current();
-        alarm=settings==null?null:TIMER.schedule(this::expire,Math.max(0,settings.deadlineNanos()-System.nanoTime()),TimeUnit.NANOSECONDS);
+        alarm=settings==null||settings.deadlineNanos()==Long.MAX_VALUE?null:TIMER.schedule(this::expire,Math.max(0,settings.deadlineNanos()-System.nanoTime()),TimeUnit.NANOSECONDS);
         cancellationMonitor=TIMER.scheduleWithFixedDelay(()->{if(owner.isInterrupted())expire();},100,100,TimeUnit.MILLISECONDS);
     }
     private synchronized void expire() {

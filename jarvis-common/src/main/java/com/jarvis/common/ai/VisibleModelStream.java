@@ -8,9 +8,35 @@ public final class VisibleModelStream {
     private VisibleModelStream(){}
     /** One bounded envelope repair, only while no visible content has been released. */
     public static ModelResponse conversation(AIProvider provider,Brain brain,List<ModelMessage> messages,AIJobType job,Consumer<String> sink,boolean structured){
+        return conversation(provider,brain,messages,job,sink,metrics->{},structured);
+    }
+    public static ModelResponse conversation(AIProvider provider,Brain brain,List<ModelMessage> messages,AIJobType job,Consumer<String> sink,Consumer<Map<String,Object>> metrics,boolean structured){
+        var input=new ArrayList<>(messages);
+        var answer=new StringBuilder();
+        var seen=new HashSet<String>();
+        long prompt=0,completion=0;
+        while(true) {
+            if(Thread.currentThread().isInterrupted())throw new AIProviderException("Answer generation cancelled");
+            if(!com.jarvis.common.companion.ResourcePressure.heapAvailable(0))throw new com.jarvis.common.companion.IncompleteTaskException("RESOURCE_PRESSURE",answer.toString());
+            var response=conversationPart(provider,brain,input,job,sink,metrics,structured);
+            prompt+=response.usage().promptTokens();completion+=response.usage().completionTokens();
+            boolean limited=Set.of("length","max_tokens").contains(response.finishReason());
+            if(!response.content().isBlank() && !seen.add(response.content()))throw new com.jarvis.common.companion.IncompleteTaskException("OUTPUT_NO_PROGRESS",answer.toString());
+            answer.append(response.content());
+            if(!limited)return new ModelResponse(answer.toString(),response.thinking(),response.toolCalls(),response.finishReason(),
+                new ModelUsage((int)Math.min(Integer.MAX_VALUE,prompt),(int)Math.min(Integer.MAX_VALUE,completion),(int)Math.min(Integer.MAX_VALUE,prompt+completion)));
+            if(response.content().isBlank())throw new com.jarvis.common.companion.IncompleteTaskException("OUTPUT_NO_PROGRESS",answer.toString());
+            // Older emitted text remains with the caller's delivery/persistence layer. Keep only
+            // the latest continuation cursor in the next request, preserving the original goal.
+            input=new ArrayList<>(messages);
+            input.add(ModelMessage.assistant(response.content(),List.of()));
+            input.add(ModelMessage.system("Continue the unfinished answer exactly where this last fragment stopped. Return only the remaining text in the same response envelope and language. Do not repeat the fragment or claim any new external operations."));
+        }
+    }
+    private static ModelResponse conversationPart(AIProvider provider,Brain brain,List<ModelMessage> messages,AIJobType job,Consumer<String> sink,Consumer<Map<String,Object>> metrics,boolean structured){
         var input=new ArrayList<>(messages);boolean[] published={false};
         for(int attempt=0;;attempt++)try{
-            return generate(provider,brain,input,job,text->{published[0]=true;sink.accept(text);},metrics->{},structured);
+            return generate(provider,brain,input,job,text->{published[0]=true;sink.accept(text);},metrics,structured);
         }catch(RuntimeException failure){
             String code=failure.getMessage()==null?"":failure.getMessage();
             boolean invalid=code.startsWith("Structured visible answer mismatch")||code.startsWith("Incomplete structured answer")||code.startsWith("INVALID_FINAL_ANSWER");
@@ -36,6 +62,8 @@ public final class VisibleModelStream {
         var decoder=new JsonAnswerStream(text->{if(first[1]<0)first[1]=(System.nanoTime()-began)/1_000_000;sink.accept(text);if(first[2]<0)first[2]=(System.nanoTime()-began)/1_000_000;chunks[0]++;});
         var response=provider.streamChat(brain,input,List.of(),schema,job,event->{if(event.type()==ModelStreamEvent.Type.FIRST_TOKEN&&first[0]<0)first[0]=(System.nanoTime()-began)/1_000_000;if(event.type()==ModelStreamEvent.Type.CONTENT)decoder.accept(event.text());});
         metrics.accept(Map.of("timeToFirstTokenMs",first[0],"timeToFirstVisibleAnswerTokenMs",first[1],"timeToFirstSinkWriteMs",first[2],"generationCompletedMs",(System.nanoTime()-began)/1_000_000,"answerChunks",chunks[0]));
+        if(Set.of("length","max_tokens").contains(response.finishReason()) && decoder.action().equals("DIRECT") && !decoder.answer().isBlank())
+            return new ModelResponse(decoder.answer(),"",response.toolCalls(),response.finishReason(),response.usage());
         try{
             var parsed=new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.content());
             String action=parsed.path("action").asText().toUpperCase(Locale.ROOT);
@@ -52,7 +80,7 @@ public final class VisibleModelStream {
         var schema=Map.<String,Object>of("type","object","properties",Map.of("answer",Map.of("type","string")),"required",List.of("answer"),"additionalProperties",false);
         var input=new ArrayList<>(messages);input.add(ModelMessage.system(ResponseGenerationContract.visible(false)));
         long began=System.nanoTime();var response=provider.toolChat(brain,input,List.of(new NativeToolDefinition(name,"Deliver the final answer only",schema)),job);
-        if(response.toolCalls().size()!=1||!response.toolCalls().getFirst().name().equals(name)||Set.of("length","max_tokens").contains(response.finishReason()))throw new AIProviderException("INVALID_FINAL_ANSWER: missing complete native response envelope");
+        if(response.toolCalls().size()!=1||!response.toolCalls().getFirst().name().equals(name))throw new AIProviderException("INVALID_FINAL_ANSWER: missing complete native response envelope");
         Object value=response.toolCalls().getFirst().arguments().get("answer");
         if(!(value instanceof String answer)||answer.isBlank())throw new AIProviderException("INVALID_FINAL_ANSWER: empty native response envelope");
         metrics.accept(Map.of("timeToFirstTokenMs",-1,"timeToFirstVisibleAnswerTokenMs",-1,"timeToFirstSinkWriteMs",-1,"generationCompletedMs",(System.nanoTime()-began)/1_000_000,"answerChunks",0,"deliveryMode","BUFFERED_NATIVE_ENVELOPE"));

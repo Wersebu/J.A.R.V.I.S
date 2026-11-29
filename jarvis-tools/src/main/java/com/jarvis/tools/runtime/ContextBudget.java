@@ -121,6 +121,10 @@ public final class ContextBudget {
                 break;
             }
         }
+        if (tools == 0) {
+            // Keep the last partial answer as the cursor for a generation continuation.
+            for (int i=messages.size()-1;i>=0;i--) if ("assistant".equals(messages.get(i).role())) { boundary=i; break; }
+        }
         List<ModelMessage> retained = new ArrayList<>();
         for (int i = 0; i < boundary; i++) {
             var message = messages.get(i);

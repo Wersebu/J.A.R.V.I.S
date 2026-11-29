@@ -39,12 +39,12 @@ public class RecentWindowConversationContextReducer implements ConversationConte
                 continue;
             }
             int messageCharacters = message.content().length();
-            if (!selected.isEmpty() && characters + messageCharacters > properties.maxCharacters()) {
+            if (properties.maxCharacters()>0 && !selected.isEmpty() && (long)characters + messageCharacters > properties.maxCharacters()) {
                 break;
             }
             selected.add(message);
             characters += messageCharacters;
-            if (selected.size() >= properties.maxMessages()) {
+            if (properties.maxMessages()>0 && selected.size() >= properties.maxMessages()) {
                 break;
             }
         }

@@ -29,7 +29,6 @@ public class SubagentTool implements JarvisTool, ToolSchemaProvider {
     private com.jarvis.common.companion.ActivityTracker activityTracker;
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SubagentTool.class);
-    private static final int MAX_REPORT_CHARS = 8_000;
     private static final ThreadLocal<Integer> DEPTH = ThreadLocal.withInitial(() -> 0);
     private static final AtomicInteger COUNTER = new AtomicInteger();
 
@@ -121,9 +120,6 @@ public class SubagentTool implements JarvisTool, ToolSchemaProvider {
             NativeToolLoopService.restoreCurrentRequest(parent);
         }
         String report = result.finalAnswer() == null ? "" : result.finalAnswer().strip();
-        if (report.length() > MAX_REPORT_CHARS) {
-            report = report.substring(0, MAX_REPORT_CHARS) + "\n...[report truncated]";
-        }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("report", report.isBlank() ? "(the helper agent produced no report)" : report);
         data.put("toolCalls", result.steps().size());

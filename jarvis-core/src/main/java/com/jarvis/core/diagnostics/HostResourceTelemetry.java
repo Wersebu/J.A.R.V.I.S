@@ -21,13 +21,17 @@ public class HostResourceTelemetry implements ResourceTelemetry {
             for(String line:Files.readAllLines(Path.of("/proc/meminfo")))if(line.startsWith("MemAvailable:"))
                 values.put("availableHostRamBytes",Long.parseLong(line.split("\\s+")[1])*1024);
         }catch(Exception ignored){}
+        if(java.lang.management.ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.OperatingSystemMXBean os) {
+            values.putIfAbsent("availableHostRamBytes", os.getFreeMemorySize());
+            values.put("totalHostRamBytes", os.getTotalMemorySize());
+        }
         Process process=null;
         try{
-            process=new ProcessBuilder("nvidia-smi","--query-gpu=uuid,memory.total,memory.used,memory.free","--format=csv,noheader,nounits").redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            process=new ProcessBuilder("nvidia-smi","--query-gpu=uuid,memory.total,memory.used,memory.free,utilization.gpu","--format=csv,noheader,nounits").redirectError(ProcessBuilder.Redirect.DISCARD).start();
             if(process.waitFor(2,TimeUnit.SECONDS)&&process.exitValue()==0){
                 String output=new String(process.getInputStream().readNBytes(8192),java.nio.charset.StandardCharsets.UTF_8);
                 var gpus=new ArrayList<Map<String,Object>>();
-                for(String line:output.split("\\R")){String[] fields=line.split(",\\s*");if(fields.length==4)gpus.add(Map.of("uuid",fields[0],"totalBytes",Long.parseLong(fields[1].strip())*1048576,"usedBytes",Long.parseLong(fields[2].strip())*1048576,"freeBytes",Long.parseLong(fields[3].strip())*1048576));}
+                for(String line:output.split("\\R")){String[] fields=line.split(",\\s*");if(fields.length==5)gpus.add(Map.of("utilizationPercent",Long.parseLong(fields[4].strip()),"uuid",fields[0],"totalBytes",Long.parseLong(fields[1].strip())*1048576,"usedBytes",Long.parseLong(fields[2].strip())*1048576,"freeBytes",Long.parseLong(fields[3].strip())*1048576));}
                 if(!gpus.isEmpty())values.put("gpus",gpus);
             }
         }catch(Exception ignored){}finally{if(process!=null&&process.isAlive())process.destroyForcibly();}

@@ -199,8 +199,7 @@
           }
         ]
       },
-      "minItems": 1,
-      "maxItems": 100
+      "minItems": 1
     },
     "completedStepCount": {
       "type": "integer",

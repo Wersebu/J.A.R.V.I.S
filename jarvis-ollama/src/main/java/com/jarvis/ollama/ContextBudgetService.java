@@ -50,7 +50,7 @@ public class ContextBudgetService implements InferenceContextPolicy {
         if (input < 128) throw new OllamaException("CONTEXT_BUDGET_EXCEEDED: output and overhead exceed model/runner limit");
         current.set(new Plan(profile, model, physical, max, input, output, margin));
         return new Scope(previous, InferenceSettingsContext.open(new InferenceSettingsContext.Settings(profile.id(), profile.priority(), profile.background(),
-            System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(profile.timeoutMillis()),model,physical,input)));
+            profile.timeoutMillis()==0?Long.MAX_VALUE:System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(profile.timeoutMillis()),model,physical,input)));
     }
     public final class Scope implements AutoCloseable {
         private final Plan previous;

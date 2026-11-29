@@ -67,12 +67,12 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
             entry.coordinator=roots.containsKey(restored.taskId());
             plans.register(entry.owner,restored.taskId(),restored.state());
             boolean safeRecovery=entry.scope!=null&&entry.scope.replaySafe()&&Set.of("RUNNING","RETRYING").contains(restored.state())&&history.find(entry.owner,"agent-recovered",restored.taskId()).isEmpty();
-            boolean resumable=(Set.of("QUEUED","WAITING").contains(restored.state())||safeRecovery)&&input!=null&&input.deadline().isAfter(Instant.now());
+            boolean resumable=(Set.of("QUEUED","WAITING").contains(restored.state())||safeRecovery)&&input!=null&&(input.deadline()==null||input.deadline().isAfter(Instant.now()));
             if(safeRecovery&&resumable){history.put(document(entry.owner,"agent-recovered",restored.taskId(),Map.of("at",Instant.now())));entry.task=new Task(restored.taskId(),restored.role(),"QUEUED",restored.priority(),null,restored.createdAt(),Instant.now(),restored.result(),null,restored.conversationId(),restored.executionConversationId());persist(entry.owner,entry.task);}
             boolean interrupted=!resumable&&(!TERMINAL.contains(restored.state()) || restored.state().equals("COMPLETED")&&plans.find(entry.owner,restored.taskId()).filter(p->!p.status().equals("COMPLETED")).isPresent());
             if(interrupted&&!entry.coordinator){Task recovered=new Task(restored.taskId(),restored.role(),"FAILED",restored.priority(),null,restored.createdAt(),Instant.now(),restored.result(),"Interrupted by backend restart; external work was not retried",restored.conversationId(),restored.executionConversationId());persist(entry.owner,recovered);entry.task=recovered;}
             plans.taskState(entry.owner,restored.taskId(),entry.task.state(),!resumable&&!entry.coordinator);
-            if(resumable&&!entry.coordinator){entry.alarm=timer.schedule(()->expire(entry),Math.max(1,java.time.Duration.between(Instant.now(),input.deadline()).toMillis()),TimeUnit.MILLISECONDS);if(entry.task.state().equals("QUEUED"))workers.execute(entry);}
+            if(resumable&&!entry.coordinator){if(input.deadline()!=null)entry.alarm=timer.schedule(()->expire(entry),Math.max(1,java.time.Duration.between(Instant.now(),input.deadline()).toMillis()),TimeUnit.MILLISECONDS);if(entry.task.state().equals("QUEUED"))workers.execute(entry);}
         }
         for(var e:tasks.values())if(e.scope!=null&&TERMINAL.contains(e.task.state()))updateParentPlan(e,e.task.state(),e.task.error());
         purgeHistory();
@@ -103,7 +103,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
     public synchronized DynamicPlan plan(String owner,String id){owned(owner,id);if(plans==null)throw new ResponseStatusException(HttpStatus.NOT_FOUND);return plans.find(owner,id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));}
     public synchronized List<DynamicPlan> planRevisions(String owner,String id){owned(owner,id);return plans==null?List.of():plans.revisions(owner,id);}
     public synchronized void delete(String owner,String id){Entry e=owned(owner,id);if(!TERMINAL.contains(e.task.state()))throw new ResponseStatusException(HttpStatus.CONFLICT,"Active tasks cannot be deleted");history.deleteTask(owner,id);history.delete(owner,"task-identity",id);roots.remove(id);for(var document:history.documents(owner,"event","")){var event=decode(document.body(),Event.class);if(id.equals(event.taskId()))history.delete(owner,"event",document.id());}for(var key:history.documents(owner,"task-submission",""))if(key.body().equals(id))history.delete(owner,"task-submission",key.id());if(plans!=null)plans.forget(owner,id);tasks.remove(id);if(tasks.values().stream().noneMatch(other->other.owner.equals(owner)&&groupId(other).equals(groupId(e)))){history.delete(owner,"task-synthesis","task-group/"+groupId(e));history.delete(owner,"task-stream","task-group/"+groupId(e));}events.getOrDefault(owner,new ArrayDeque<>()).removeIf(event->id.equals(event.taskId()));Task tombstone=new Task(e.task.taskId(),e.task.role(),e.task.state(),e.task.priority(),null,e.task.createdAt(),e.task.updatedAt(),null,null);publish(owner,"task.history.deleted",id,tombstone);}
-    private void purgeHistory(){Instant cutoff=Instant.now().minus(java.time.Duration.ofDays(Math.max(0,retentionDays)));var terminal=tasks.values().stream().filter(e->TERMINAL.contains(e.task.state())&&!deliveryPending(e)).sorted(Comparator.comparing(e->e.task.updatedAt())).toList();for(var e:terminal){if(retentionDays>0&&e.task.updatedAt().isBefore(cutoff)||tasks.size()>1000)delete(e.owner,e.task.taskId());}}
+    private void purgeHistory(){Instant cutoff=Instant.now().minus(java.time.Duration.ofDays(Math.max(0,retentionDays)));var terminal=tasks.values().stream().filter(e->TERMINAL.contains(e.task.state())&&!deliveryPending(e)).sorted(Comparator.comparing(e->e.task.updatedAt())).toList();for(var e:terminal){if(retentionDays>0&&e.task.updatedAt().isBefore(cutoff))delete(e.owner,e.task.taskId());}}
     private final ChatService chat;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.jarvis.common.ai.ModelGateway gateway;
@@ -111,6 +111,13 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
     private ActivityTracker activityTracker;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private ResourceTelemetry resourceTelemetry;
+    @Value("${jarvis.execution.max-active-tasks:0}") private int optionalMaxActiveTasks;
+    @Value("${jarvis.resources.minimum-free-ram-bytes:0}") private long minimumFreeRamBytes;
+    private boolean admissionAvailable(long count) {
+        return (optionalMaxActiveTasks<=0||count<=optionalMaxActiveTasks)
+            && ResourcePressure.heapAvailable(0)
+            && ResourcePressure.allows(resourceTelemetry==null?null:resourceTelemetry.snapshot(),minimumFreeRamBytes,0);
+    }
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private TaskAnnouncements announcements;
     private final ThreadPoolExecutor workers;
@@ -135,12 +142,12 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
         Task task; Thread runner; boolean timeout; ScheduledFuture<?> alarm;
         Entry(String owner, Request r) {
             this.owner=owner; message=r.message(); position=++order;
-            Instant now=Instant.now(); deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(r.timeoutSeconds()==null?120:r.timeoutSeconds());
+            Instant now=Instant.now(); deadline=r.timeoutSeconds()==null||r.timeoutSeconds()==0?Long.MAX_VALUE:System.nanoTime()+TimeUnit.SECONDS.toNanos(r.timeoutSeconds());
             task=new Task(UUID.randomUUID().toString(), r.role()==null?"TASK":r.role(), "QUEUED",
                 r.priority()==null?50:r.priority(), null, now, now, null, null);
             if(inferenceControl!=null){inferenceSelection=com.jarvis.common.ai.InferenceSelectionContext.current();if(inferenceSelection==null)inferenceSelection=inferenceControl.selection();history.put(document(owner,"task-inference",task.taskId(),inferenceSelection));}
         }
-        Entry(String owner,Task restored,Submission input){this.owner=owner;this.submission=input;this.message=input==null?"":input.request().message();this.position=++order;this.deadline=input==null?Long.MAX_VALUE:System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(java.time.Duration.between(Instant.now(),input.deadline()).toMillis());this.task=restored;this.inferenceSelection=history.find(owner,"task-inference",restored.taskId()).map(d->decode(d.body(),com.jarvis.common.ai.InferenceControl.Selection.class)).orElse(null);}
+        Entry(String owner,Task restored,Submission input){this.owner=owner;this.submission=input;this.message=input==null?"":input.request().message();this.position=++order;this.deadline=input==null||input.deadline()==null?Long.MAX_VALUE:System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(java.time.Duration.between(Instant.now(),input.deadline()).toMillis());this.task=restored;this.inferenceSelection=history.find(owner,"task-inference",restored.taskId()).map(d->decode(d.body(),com.jarvis.common.ai.InferenceControl.Selection.class)).orElse(null);}
         public int compareTo(Entry other) { int n=Integer.compare(task.priority(),other.task.priority()); return n==0?Long.compare(position,other.position):n; }
         public void run() {
             synchronized(CompanionTasks.this) {
@@ -168,7 +175,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
         }
     }
     public CompanionTasks(ChatService chat, @Value("${jarvis.companion.task-concurrency:2}") int concurrency) {
-        if(concurrency<1 || concurrency>16) throw new IllegalArgumentException("task-concurrency must be 1..16");
+        if(concurrency<1) throw new IllegalArgumentException("task-concurrency must be positive");
         this.chat=chat;workerConcurrency=concurrency;
         workers=new ThreadPoolExecutor(concurrency,concurrency,0,TimeUnit.SECONDS,new PriorityBlockingQueue<>(),r->{Thread t=new Thread(r,"companion-task");t.setDaemon(true);return t;});
         workers.prestartAllCoreThreads();
@@ -184,10 +191,10 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
     public synchronized Task submitOrchestration(String owner,String conversation,String requestId,String message,List<AutonomousOrchestration.Agent> agents,Set<String> readOnly,boolean allowHelpers){
         String key=submissionKey(requestId,conversation,"ROOT");
         var previous=history.find(owner,"orchestration-request",key);if(previous.isPresent())return owned(owner,previous.get().body()).task;
-        if(agents.isEmpty()||agents.size()>32||tasks.values().stream().filter(e->!TERMINAL.contains(e.task.state())).count()+agents.size()+1>128)throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Orchestration admission capacity exceeded");
-        var request=new Request(message,"CONVERSATION",50,3600,1,"Koordynacja",List.of(),conversation,requestId);var entry=new Entry(owner,request);var t=entry.task;
+        if(agents.isEmpty()||!admissionAvailable(tasks.values().stream().filter(e->!TERMINAL.contains(e.task.state())).count()+agents.size()+1))throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Orchestration admission capacity exceeded");
+        var request=new Request(message,"CONVERSATION",50,null,1,"Koordynacja",List.of(),conversation,requestId);var entry=new Entry(owner,request);var t=entry.task;
         entry.task=new Task(t.taskId(),t.role(),"RUNNING",50,null,t.createdAt(),t.updatedAt(),null,null,conversation,t.executionConversationId());entry.coordinator=true;
-        entry.submission=new Submission(request,"Koordynacja: "+agents.stream().map(AutonomousOrchestration.Agent::name).collect(java.util.stream.Collectors.joining(", ")).substring(0,Math.min(100,agents.stream().map(AutonomousOrchestration.Agent::name).collect(java.util.stream.Collectors.joining(", ")).length())),key,Instant.now().plusSeconds(3600),message);
+        entry.submission=new Submission(request,"Koordynacja: "+agents.stream().map(AutonomousOrchestration.Agent::name).collect(java.util.stream.Collectors.joining(", ")).substring(0,Math.min(100,agents.stream().map(AutonomousOrchestration.Agent::name).collect(java.util.stream.Collectors.joining(", ")).length())),key,null,message);
         var root=new Root(t.taskId(),key,agents.size(),Map.of(),false);roots.put(t.taskId(),root);
         history.putAll(List.of(document(owner,"task",t.taskId(),entry.task),document(owner,"task-input",t.taskId(),entry.submission),document(owner,"orchestration-root",t.taskId(),root),new CompanionDocumentStore.Document(owner,"orchestration-request",key,t.taskId(),Instant.now())));
         history.put(document(owner,"task-identity",t.taskId(),Map.of("requestId",requestId,"idempotencyKey",key)));tasks.put(t.taskId(),entry);if(plans!=null)plans.register(owner,t.taskId(),"RUNNING");emit(entry,"task.created");
@@ -210,7 +217,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
     }
     public synchronized Task submitAdditional(String owner,String parentId,Request request){
         var parent=owned(owner,parentId);if(parent.scope==null||parent.scope.depth()>=3||TERMINAL.contains(parent.task.state()))throw new IllegalArgumentException("Additional-agent depth or lifecycle limit reached");
-        var root=roots.get(parent.scope.rootTaskId());if(root==null||root.expectedAgents()>=32)throw new IllegalArgumentException("Logical-agent budget reached");
+        var root=roots.get(parent.scope.rootTaskId());if(root==null)throw new IllegalArgumentException("Orchestration root unavailable");
         String stableKey=parentId+"/helper/"+submissionKey("helper",request.message(),request.role());
         String dedup=submissionKey(stableKey+"\n"+parent.task.conversationId(),request.message(),request.role());
         var old=history.find(owner,"task-submission",dedup);if(old.isPresent())return owned(owner,old.get().body()).task;
@@ -226,28 +233,26 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
         if(request==null || request.message()==null || request.message().isBlank() || request.message().length()>32000
             || (request.role()!=null && !Set.of("TASK","RESEARCH").contains(request.role()))
             || (request.priority()!=null && (request.priority()<0 || request.priority()>100))
-            || (request.timeoutSeconds()!=null && (request.timeoutSeconds()<1 || request.timeoutSeconds()>3600))
-            || (request.name()!=null&&(request.name().isBlank()||request.name().length()>120))||request.dependsOn().size()>16
+            || (request.timeoutSeconds()!=null && request.timeoutSeconds()<0)
+            || (request.name()!=null&&(request.name().isBlank()||request.name().length()>120))
             || (request.maxAttempts()!=null && request.maxAttempts()!=1))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid task request; retries are not safe for tool execution");
         for(String dependency:request.dependsOn())if(!Objects.equals(owned(owner,dependency).task.conversationId(),sourceConversation))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Dependencies must belong to the same conversation");
         String dedup=key==null?null:submissionKey(key+"\n"+sourceConversation,request.message(),request.role());
         if(dedup!=null){var previous=history.find(owner,"task-submission",dedup);if(previous.isPresent()&&tasks.containsKey(previous.get().body()))return get(owner,previous.get().body());}
-        if(!sequences.containsKey(owner) && sequences.size()>=1024) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Owner capacity reached");
         long active=tasks.values().stream().filter(e->!TERMINAL.contains(e.task.state())).count();
-        if(active>=128) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Task capacity reached");
+        if(!admissionAvailable(active+1)) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Task admission paused: resource pressure or configured task limit");
         purgeHistory();
-        if(tasks.size()>=1000){var oldest=tasks.values().stream().filter(e->TERMINAL.contains(e.task.state())&&!deliveryPending(e)).min(Comparator.comparing(e->e.task.updatedAt()));oldest.ifPresent(e->delete(e.owner,e.task.taskId()));}
-        if(tasks.size()>=1000)throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Undelivered results must be processed before accepting more tasks");
+
         Entry e=new Entry(owner,request);
         Task original=e.task;e.task=new Task(original.taskId(),original.role(),request.dependsOn().isEmpty()?original.state():"WAITING",original.priority(),null,original.createdAt(),original.updatedAt(),null,null,sourceConversation,"companion-"+original.taskId());
         String group=groupOverride!=null?groupOverride:key==null?original.taskId():submissionKey(key,sourceConversation,"GROUP");
         e.scope=scope;
-        e.submission=new Submission(request,request.name()!=null?request.name():request.message().strip().replaceAll("\\s+"," ").substring(0,Math.min(120,request.message().strip().replaceAll("\\s+"," ").length())),group,original.createdAt().plusSeconds(request.timeoutSeconds()==null?120:request.timeoutSeconds()),scope!=null&&tasks.containsKey(scope.rootTaskId())?tasks.get(scope.rootTaskId()).submission.languageReference():resultDelivery==null?request.message():resultDelivery.languageReference(owner,sourceConversation));
+        e.submission=new Submission(request,request.name()!=null?request.name():request.message().strip().replaceAll("\\s+"," ").substring(0,Math.min(120,request.message().strip().replaceAll("\\s+"," ").length())),group,request.timeoutSeconds()==null||request.timeoutSeconds()==0?null:original.createdAt().plusSeconds(request.timeoutSeconds()),scope!=null&&tasks.containsKey(scope.rootTaskId())?tasks.get(scope.rootTaskId()).submission.languageReference():resultDelivery==null?request.message():resultDelivery.languageReference(owner,sourceConversation));
         persistSubmission(owner,e.task,dedup,e.submission,scope);
         history.put(document(owner,"task-identity",e.task.taskId(),Map.of("requestId",Objects.toString(request.parentRequestId(),e.task.taskId()),"idempotencyKey",Objects.toString(dedup,e.task.taskId()))));
         tasks.put(e.task.taskId(),e);if(plans!=null)plans.register(owner,e.task.taskId(),e.task.state());emit(e,"task.created");
-        e.alarm=timer.schedule(()->expire(e),request.timeoutSeconds()==null?120:request.timeoutSeconds(),TimeUnit.SECONDS);
+        if(request.timeoutSeconds()!=null&&request.timeoutSeconds()>0)e.alarm=timer.schedule(()->expire(e),request.timeoutSeconds(),TimeUnit.SECONDS);
         try{if(e.task.state().equals("QUEUED"))workers.execute(e);else continuations.execute(this::processCompletions);}catch(RejectedExecutionException failure){change(e,"FAILED",null,"Task executor unavailable");if(e.alarm!=null)e.alarm.cancel(false);throw failure;}
         return e.task;
     }

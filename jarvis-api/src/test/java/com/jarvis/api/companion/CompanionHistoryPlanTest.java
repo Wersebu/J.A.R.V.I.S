@@ -16,6 +16,20 @@ import static org.mockito.Mockito.*;
 class CompanionHistoryPlanTest {
     @TempDir Path temp;
     private final ObjectMapper mapper=new ObjectMapper().findAndRegisterModules();
+    @Test void restoringMoreThanOneThousandResultsDoesNotDeleteThemByCount() throws Exception {
+        var store=new InMemoryCompanionStore();
+        var now=java.time.Instant.now();
+        for(int i=0;i<1005;i++){
+            var task=new CompanionTasks.Task("old-"+i,"TASK","COMPLETED",50,null,now,now,"result-"+i,null);
+            store.put(new CompanionDocumentStore.Document("alice","task",task.taskId(),mapper.writeValueAsString(task),now));
+        }
+        try(var tasks=new CompanionTasks(mock(ChatService.class),1)){
+            tasks.configureHistory(store,mapper,new DynamicPlanService(store,mapper),0);
+            assertEquals(1005,tasks.list("alice").size());
+            assertEquals("result-0",tasks.get("alice","old-0").result());
+            assertEquals(1005,store.all("task").size());
+        }
+    }
     @Test void restoreAcrossJvmWithoutRepeatingExternalActionsAndDelete()throws Exception {
         Path file=temp.resolve("history.db");String id=UUID.randomUUID().toString();
         var child=new ProcessBuilder(Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows")?"java.exe":"java").toString(),"-cp",System.getProperty("java.class.path"),CompanionRestartFixture.class.getName(),file.toString(),id).redirectErrorStream(true).start();

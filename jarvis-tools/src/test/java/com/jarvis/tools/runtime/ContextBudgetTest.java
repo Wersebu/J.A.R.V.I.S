@@ -20,6 +20,15 @@ class ContextBudgetTest {
     private final ToolOutputStore store = new ToolOutputStore();
 
     @Test
+    void checkpointRetainsContinuationCursorAndInstructions() {
+        var messages=new ArrayList<ModelMessage>(List.of(ModelMessage.system("safety"),ModelMessage.user("original goal"),
+            ModelMessage.assistant("old output",List.of()),ModelMessage.assistant("last unfinished paragraph",List.of())));
+        ContextBudget.checkpointHistory(messages,"Archive: out-123",1);
+        assertThat(messages.stream().map(ModelMessage::content)).contains("safety","original goal","last unfinished paragraph");
+        assertThat(messages.stream().map(ModelMessage::content)).doesNotContain("old output");
+    }
+
+    @Test
     void smallResultsAreSentCompletely() {
         String content = "x".repeat(9_000);
         String json = ContextBudget.fit(Map.of("data", Map.of("content", content)), 16_000, store, objectMapper);

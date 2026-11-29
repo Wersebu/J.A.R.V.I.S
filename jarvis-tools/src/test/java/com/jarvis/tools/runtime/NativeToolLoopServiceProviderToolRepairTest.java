@@ -69,7 +69,7 @@ class NativeToolLoopServiceProviderToolRepairTest {
         Deque<Object> turns=new ArrayDeque<>();for(int i=0;i<4;i++)turns.add(new ModelResponse("fragment ","",List.of(),"length",new ModelUsage(0,0,0)));
         var provider=new ScriptedFailureProvider(turns);var service=newService(provider,new FakeToolManager(),robloxRegistry());
         var failure=org.junit.jupiter.api.Assertions.assertThrows(com.jarvis.common.companion.IncompleteTaskException.class,()->background(service));
-        assertThat(failure.partialResult()).isEqualTo("fragment ".repeat(4));assertThat(provider.callCount()).isEqualTo(4);
+        assertThat(failure.partialResult()).isEqualTo("fragment ".repeat(2));assertThat(provider.callCount()).isEqualTo(2);
     }
     @Test void emptyBackgroundGenerationRetriesAndProducesActualResult(){
         Deque<Object> turns=new ArrayDeque<>();turns.add(textTurn(""));turns.add(toolCallTurn("mcp_roblox_search_game_tree__call",Map.of("query","files")));turns.add(textTurn("Gotowy pełny materiał."));

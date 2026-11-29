@@ -186,11 +186,13 @@ class NativeToolLoopServiceTerminationReasonTest {
 
     private NativeToolLoopService newService(AIProvider provider, com.jarvis.tools.ToolRuntimeProperties properties,
             ToolRegistry registry, ToolManager toolManager) {
-        return new NativeToolLoopService(
+        var service = new NativeToolLoopService(
                 List.of(provider), toolManager, query -> ToolIntent.SEARCH_WEB, properties,
                 new NoopCognitiveEventBus(), new ToolRuntimeDebugService(), new ObjectMapper(),
                 new NativeToolSchemaMapper(registry), new StoreAuditDatasetService(new NoopCognitiveEventBus())
         );
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"adaptiveExecution",false);
+        return service;
     }
 
     private ToolCallingRequest request(String message) {

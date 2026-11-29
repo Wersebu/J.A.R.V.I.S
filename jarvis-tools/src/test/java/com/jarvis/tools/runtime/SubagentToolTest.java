@@ -62,7 +62,7 @@ class SubagentToolTest {
         Deque<ModelResponse> turns = new ArrayDeque<>();
         turns.add(call("agent__run", Map.of("task", "find the login code")));   // parent turn 1
         turns.add(call("plan__get", Map.of()));                                   // helper turn 1
-        turns.add(text("REPORT: login is in Auth.java:42"));                     // helper final
+        turns.add(text("REPORT: login is in Auth.java:42"+" r".repeat(4500)+" END_OF_FULL_REPORT"));                     // helper final
         turns.add(text("Parent done using report"));                             // parent final
         RecordingProvider provider = new RecordingProvider(turns);
         ToolManager manager = new ToolManager() {
@@ -84,8 +84,45 @@ class SubagentToolTest {
         assertThat(result.finalAnswer()).contains("Parent done");
         String parentToolMessage = provider.toolMessages.stream().filter(m -> m.contains("REPORT: login is in Auth.java:42")).findFirst().orElse("");
         assertThat(parentToolMessage).isNotEmpty().doesNotContain("XXXXXXXXXX");
+        assertThat(result.results()).filteredOn(r->r.tool().equals("agent"))
+            .anySatisfy(r->assertThat(String.valueOf(r.data().get("report"))).contains("END_OF_FULL_REPORT"));
         assertThat(provider.toolMessages).anyMatch(m -> m.contains("conv#agent"));
         assertThat(NativeToolLoopService.currentRequest()).isNull();
+    }
+
+    @Test
+    void progressingReadsContinueBeyondFormerFourHundredTurnCeiling() {
+        CognitiveEventBus bus = new NoopBus();
+        var turns = new ArrayDeque<ModelResponse>();
+        for(int i=0;i<425;i++)turns.add(call("plan__get",Map.of("record",i)));
+        for(int i=0;i<5;i++)turns.add(new ModelResponse("fragment-"+i+" ","",List.of(),"length",new ModelUsage(10,10,20)));
+        turns.add(text("Read all 425 records."));
+        var provider = new RecordingProvider(turns);
+        JarvisTool reader = new JarvisTool() {
+            public String getName(){return "plan";}
+            public String getDescription(){return "read records";}
+            public ToolResult execute(ToolRequest r){return new ToolResult(true,"plan","GET",r.requestId(),r.conversationId(),false,List.of(),"Read",Map.of("record",r.arguments().get("record")),"","",false,"");}
+        };
+        var definitions = new PlanTool(new TaskPlanService(new ObjectMapper(),""),bus);
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        var agent = new SubagentTool(beans.getBeanProvider(NativeToolLoopService.class));
+        ToolManager manager = new ToolManager() {
+            public List<JarvisTool> listTools(){return List.of(reader);}
+            public Optional<JarvisTool> findTool(String name){return "plan".equals(name)?Optional.of(reader):Optional.empty();}
+            public ToolResult execute(ToolRequest r){return reader.execute(r);}
+        };
+        var service=new NativeToolLoopService(List.of(provider),manager,q->ToolIntent.NO_TOOL,
+            new ToolRuntimeProperties(true,2,2,2,0,"native",5,20,2,3,30),bus,new ToolRuntimeDebugService(),
+            new ObjectMapper(),new NativeToolSchemaMapper(new ToolRegistry(){
+                public List<ToolDefinition> definitions(){return List.of(new ToolDefinition("plan","Read records",List.of(
+                    new com.jarvis.tools.schema.ToolOperationDefinition("GET","Read a record",List.of(
+                        new com.jarvis.tools.schema.ToolArgumentDefinition("record","integer",true,"Record number")),false,com.jarvis.tools.schema.ToolSafetyLevel.READ))));}
+                public String promptSection(){return "";}
+            }),new com.jarvis.tools.dataset.StoreAuditDatasetService(bus));
+        var result=service.execute(new ToolCallingRequest("long","long-conversation","Read records","Read records","",
+            "Base",new Brain(BrainType.FAST,"stub","m","stub","",0L,ReasoningLevel.LOW),KnowledgeMode.FAST));
+        assertThat(result.finalAnswer()).contains("425","fragment-0","fragment-4");
+        assertThat(result.steps().stream().filter(x->"TOOL_CALL".equals(x.action())).count()).isEqualTo(425);
     }
 
     private static ModelResponse call(String name, Map<String, Object> args) {

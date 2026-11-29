@@ -24,6 +24,26 @@ class OllamaGatewayConcurrencyTest {
         assertThrows(OllamaException.class,()->gateway.acquire(AIJobType.BACKGROUND,"pressure"));
         assertEquals(0,gateway.snapshot().get("waitingRequests"));
     }
+    @Test void measuredMemoryPressureQueuesAndRecoveryAdmitsWithoutTaskDeadline() throws Exception {
+        var gateway=new OllamaRequestCoordinator(true,mock(CognitiveEventBus.class),1,0,0,0,0);
+        var sample=new java.util.concurrent.atomic.AtomicReference<java.util.Map<String,Object>>(
+            java.util.Map.of("status","AVAILABLE","availableHostRamBytes",99));
+        org.springframework.test.util.ReflectionTestUtils.setField(gateway,"resourceTelemetry",
+            (com.jarvis.common.companion.ResourceTelemetry)sample::get);
+        org.springframework.test.util.ReflectionTestUtils.setField(gateway,"minimumFreeRamBytes",100L);
+        var pool=java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            var pending=pool.submit(()->{try(var permit=gateway.acquire(AIJobType.CHAT,"queued")){return true;}});
+            long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            while(((Integer)gateway.snapshot().get("waitingRequests"))!=1 && System.nanoTime()<deadline)Thread.sleep(2);
+            assertFalse(pending.isDone());
+            assertEquals(0,gateway.snapshot().get("activeInferenceRequests"));
+            sample.set(java.util.Map.of("status","AVAILABLE","availableHostRamBytes",100));
+            assertTrue(pending.get(2,java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(0,gateway.snapshot().get("activeInferenceRequests"));
+        }finally{pool.shutdownNow();}
+    }
+
     @Test void fullBackgroundWaitQueueCannotBlockFreeReservedInteractiveSlot() throws Exception {
         var gateway=new OllamaRequestCoordinator(true,mock(CognitiveEventBus.class),2,1,1,0,2000);
         var active=gateway.acquire(AIJobType.BACKGROUND,"active");

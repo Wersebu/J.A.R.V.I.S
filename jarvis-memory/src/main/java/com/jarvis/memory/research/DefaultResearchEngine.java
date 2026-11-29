@@ -41,6 +41,10 @@ import java.util.UUID;
 public class DefaultResearchEngine implements ResearchEngine {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(DefaultResearchEngine.class);
+    @org.springframework.beans.factory.annotation.Value("${jarvis.execution.adaptive:true}")
+    private boolean adaptiveExecution = true;
+    @org.springframework.beans.factory.annotation.Value("${jarvis.execution.max-turns:0}")
+    private int optionalMaxTurns;
     private static final int MAX_STEPS = 8;
     private static final int MAX_SEARCHES = 3;
     private static final int MAX_DOCUMENTS_READ = 5;
@@ -104,14 +108,20 @@ public class DefaultResearchEngine implements ResearchEngine {
         debugService.put(context);
         publish(CognitiveEventType.RESEARCH_STARTED, "STARTED", "Research started", null, context, Map.of(
                 "query", context.originalQuery(),
-                "maxSteps", MAX_STEPS,
-                "maxSearches", MAX_SEARCHES,
-                "maxDocumentsRead", MAX_DOCUMENTS_READ,
-                "maxTotalCharacters", MAX_TOTAL_CHARACTERS
+                "maxSteps", adaptiveExecution?optionalMaxTurns:MAX_STEPS,
+                "maxSearches", adaptiveExecution?0:MAX_SEARCHES,
+                "maxDocumentsRead", adaptiveExecution?0:MAX_DOCUMENTS_READ,
+                "maxTotalCharacters", adaptiveExecution?0:MAX_TOTAL_CHARACTERS
         ));
 
+        java.util.Set<String> performed = new java.util.HashSet<>();
+        int stagnant = 0;
         try {
             while (canContinue(context, startedAt)) {
+                com.jarvis.common.run.ChatRunControl.checkNotCancelled(context.conversationId());
+                if(!com.jarvis.common.companion.ResourcePressure.heapAvailable(0)) {
+                    context.addError("RESOURCE_PRESSURE: insufficient heap for further research"); break;
+                }
                 int step = context.nextStep();
                 transition(context, ResearchState.PLANNING);
                 publish(CognitiveEventType.RESEARCH_PLANNING_STARTED, "PLANNING", "Research planning started", null, context, Map.of(
@@ -138,7 +148,19 @@ public class DefaultResearchEngine implements ResearchEngine {
                     type = actionParser.type(action);
                     context.addAction(action);
                 }
+                String signature = type+"/"+action.query()+"/"+action.documentId()+"/"+action.start()+"/"+action.maxCharacters();
+                if (adaptiveExecution && !performed.add(signature)) {
+                    if (++stagnant >= 3) { context.addError("NO_RESEARCH_PROGRESS: repeated actions"); break; }
+                    context.addObservation("This action has already been performed; choose new evidence or finish.");
+                    continue;
+                }
+                int before = context.totalCharactersRead();
+                int candidatesBefore = context.candidateDocumentIds().size();
                 execute(type, action, context);
+                if(adaptiveExecution) {
+                    stagnant = context.totalCharactersRead()>before || context.candidateDocumentIds().size()>candidatesBefore ? 0 : stagnant+1;
+                    if(stagnant>=3) { context.addError("NO_RESEARCH_PROGRESS: no new evidence"); break; }
+                }
             }
         } catch (RuntimeException exception) {
             context.addError(exception.getMessage());
@@ -245,7 +267,7 @@ public class DefaultResearchEngine implements ResearchEngine {
     }
 
     private void search(String query, Integer limit, ResearchContext context) {
-        if (context.searchCount() >= MAX_SEARCHES) {
+        if (!adaptiveExecution && context.searchCount() >= MAX_SEARCHES) {
             context.addError("Search budget exhausted");
             return;
         }
@@ -300,7 +322,7 @@ public class DefaultResearchEngine implements ResearchEngine {
 
     private void read(String documentId, Integer maxCharacters, ResearchContext context) {
         Optional<KnowledgeDocument> document = resolve(documentId);
-        if (document.isEmpty() || context.documentReadCount() >= MAX_DOCUMENTS_READ || context.totalCharactersRead() >= MAX_TOTAL_CHARACTERS) {
+        if (document.isEmpty() || !adaptiveExecution && (context.documentReadCount() >= MAX_DOCUMENTS_READ || context.totalCharactersRead() >= MAX_TOTAL_CHARACTERS)) {
             context.addError("Document read unavailable: " + documentId);
             return;
         }
@@ -312,7 +334,7 @@ public class DefaultResearchEngine implements ResearchEngine {
         publish(CognitiveEventType.DOCUMENT_READING_STARTED, "READING", "Document read started", nodeId(source), context, metadata(source, Map.of()));
         String content = readFile(source.relativePath());
         int allowed = Math.min(maxCharacters == null || maxCharacters <= 0 ? MAX_CHARACTERS_PER_DOCUMENT : maxCharacters, MAX_CHARACTERS_PER_DOCUMENT);
-        allowed = Math.min(allowed, Math.max(0, MAX_TOTAL_CHARACTERS - context.totalCharactersRead()));
+        if(!adaptiveExecution)allowed = Math.min(allowed, Math.max(0, MAX_TOTAL_CHARACTERS - context.totalCharactersRead()));
         String returned = truncate(content, allowed);
         boolean truncated = returned.length() < content.length();
         context.addReadDocument(nodeId(source), returned.length());
@@ -440,10 +462,10 @@ public class DefaultResearchEngine implements ResearchEngine {
                 If results exist and no document was read, choose READ_DOCUMENT for the best result.
 
                 State: %s
-                Step: %d/%d
-                Searches: %d/%d
-                Documents read: %d/%d
-                Characters read: %d/%d
+                Step: %d / %s
+                Searches: %d / %s
+                Documents read: %d / %s
+                Characters read: %d / %s
 
                 User question:
                 %s
@@ -461,10 +483,10 @@ public class DefaultResearchEngine implements ResearchEngine {
                 %s
                 """.formatted(
                 context.currentState(),
-                context.stepNumber(), MAX_STEPS,
-                context.searchCount(), MAX_SEARCHES,
-                context.documentReadCount(), MAX_DOCUMENTS_READ,
-                context.totalCharactersRead(), MAX_TOTAL_CHARACTERS,
+                context.stepNumber(), adaptiveExecution?"adaptive":MAX_STEPS,
+                context.searchCount(), adaptiveExecution?"adaptive":MAX_SEARCHES,
+                context.documentReadCount(), adaptiveExecution?"adaptive":MAX_DOCUMENTS_READ,
+                context.totalCharactersRead(), adaptiveExecution?"adaptive":MAX_TOTAL_CHARACTERS,
                 context.originalQuery(),
                 conversationContext(pipeline),
                 context.candidateDocumentIds(),
@@ -567,6 +589,8 @@ public class DefaultResearchEngine implements ResearchEngine {
     }
 
     private boolean canContinue(ResearchContext context, Instant startedAt) {
+        if(adaptiveExecution) return (optionalMaxTurns<=0||context.stepNumber()<optionalMaxTurns)
+            && context.currentState()!=ResearchState.READY_TO_ANSWER && context.currentState()!=ResearchState.FINISHED && context.currentState()!=ResearchState.FAILED;
         return context.stepNumber() < MAX_STEPS
                 && context.searchCount() <= MAX_SEARCHES
                 && context.documentReadCount() < MAX_DOCUMENTS_READ

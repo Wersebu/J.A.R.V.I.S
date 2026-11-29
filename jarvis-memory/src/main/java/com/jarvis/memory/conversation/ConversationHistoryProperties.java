@@ -19,7 +19,7 @@ public record ConversationHistoryProperties(
      * Creates validated defaults.
      */
     public ConversationHistoryProperties {
-        maxMessages = maxMessages <= 0 ? 30 : maxMessages;
-        maxCharacters = maxCharacters <= 0 ? 30_000 : maxCharacters;
+        maxMessages = Math.max(0, maxMessages);
+        maxCharacters = Math.max(0, maxCharacters);
     }
 }

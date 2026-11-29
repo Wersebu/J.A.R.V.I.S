@@ -13,6 +13,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** One process-local admission gate. HTTP and streaming never execute under its monitor. */
 @Service
 public class OllamaRequestCoordinator implements ModelGateway {
+    @Autowired(required=false) private com.jarvis.common.companion.ResourceTelemetry resourceTelemetry;
+    @Value("${jarvis.resources.minimum-free-ram-bytes:0}") private long minimumFreeRamBytes;
+    @Value("${jarvis.resources.minimum-free-vram-bytes:0}") private long minimumFreeVramBytes;
     private final int concurrency,reservedInteractive,maxWaiting;
     private final long minimumFreeHeapBytes,queueTimeoutMillis;
     private final boolean chatPriority;
@@ -40,9 +43,9 @@ public class OllamaRequestCoordinator implements ModelGateway {
     @Autowired
     public OllamaRequestCoordinator(@Value("${jarvis.memory.background.chat-priority:true}") boolean priority,CognitiveEventBus bus,
         @Value("${jarvis.model-gateway.concurrency:1}") int concurrency,@Value("${jarvis.model-gateway.reserved-interactive:0}") int reserved,
-        @Value("${jarvis.model-gateway.max-waiting:128}") int maxWaiting,@Value("${jarvis.model-gateway.minimum-free-heap-bytes:0}") long heap,
-        @Value("${jarvis.model-gateway.queue-timeout-millis:300000}") long timeout) {
-        if(concurrency<1||concurrency>64||reserved<0||reserved>concurrency||reserved>=concurrency&&concurrency>1||maxWaiting<1||heap<0||timeout<1)
+        @Value("${jarvis.model-gateway.max-waiting:0}") int maxWaiting,@Value("${jarvis.model-gateway.minimum-free-heap-bytes:0}") long heap,
+        @Value("${jarvis.model-gateway.queue-timeout-millis:0}") long timeout) {
+        if(concurrency<1||concurrency>64||reserved<0||reserved>concurrency||reserved>=concurrency&&concurrency>1||maxWaiting<0||heap<0||timeout<0)
             throw new IllegalArgumentException("Invalid Model Gateway admission configuration");
         this.chatPriority=priority;eventBus=bus;this.concurrency=concurrency;reservedInteractive=concurrency==1?0:reserved;
         this.maxWaiting=maxWaiting;minimumFreeHeapBytes=heap;queueTimeoutMillis=timeout;
@@ -68,15 +71,16 @@ public class OllamaRequestCoordinator implements ModelGateway {
         var settings=InferenceSettingsContext.current();
         AIJobType type=settings!=null&&settings.background()?AIJobType.BACKGROUND:InferencePriorityContext.effective(requested);
         long start=System.nanoTime();Instant queuedAt=Instant.now();
-        long deadline=start+TimeUnit.MILLISECONDS.toNanos(queueTimeoutMillis);
+        long deadline=queueTimeoutMillis==0?Long.MAX_VALUE:start+TimeUnit.MILLISECONDS.toNanos(queueTimeoutMillis);
         if(settings!=null)deadline=Math.min(deadline,settings.deadlineNanos());
         Waiting waiter;AIJobType blocker;int pending;
         synchronized(this){
             checkInterrupted();
+            if(!com.jarvis.common.companion.ResourcePressure.heapAvailable(minimumFreeHeapBytes))throw new OllamaException("Model Gateway metadata memory reserve reached");
             waiter=new Waiting(UUID.randomUUID(),type,requestId,CurrentUserContext.requiredUserId(),
                 com.jarvis.common.companion.TaskExecutionContext.current(),settings==null?type.name():settings.profile(),
                 settings==null?(interactive(type)&&chatPriority?10:50):settings.priority(),++order,start,Thread.currentThread(),settings);
-            if(queue.size()>=maxWaiting&&!eligible(waiter))throw new OllamaException("Model Gateway queue capacity reached");
+            if(maxWaiting>0&&queue.size()>=maxWaiting&&!eligible(waiter))throw new OllamaException("Model Gateway queue capacity reached");
             // A blocked reentrant admission cannot release the parent's lease: fail instead of deadlocking.
             if(!eligible(waiter)&&active.values().stream().anyMatch(w->w.thread()==Thread.currentThread()))
                 throw new OllamaException("Nested model admission would deadlock; release parent inference before tool execution");
@@ -124,7 +128,8 @@ public class OllamaRequestCoordinator implements ModelGateway {
         if(!interactive(w.type())&&active.values().stream().filter(a->!interactive(a.type())).count()>=capacity()-Math.min(reservedInteractive,capacity()-1))return false;
         // Limit bursts of background prompt submissions, without holding a slot while waiting or waiting for prior generation to finish.
         if(!interactive(w.type())&&lastBackgroundAdmission!=0&&System.nanoTime()-lastBackgroundAdmission<backgroundSpacingNanos)return false;
-        Runtime r=Runtime.getRuntime();return r.maxMemory()-(r.totalMemory()-r.freeMemory())>=minimumFreeHeapBytes;
+        return com.jarvis.common.companion.ResourcePressure.heapAvailable(minimumFreeHeapBytes)
+            && com.jarvis.common.companion.ResourcePressure.allows(resourceTelemetry==null?null:resourceTelemetry.snapshot(),minimumFreeRamBytes,minimumFreeVramBytes);
     }
     private boolean interactive(AIJobType type){return type==AIJobType.CHAT||type==AIJobType.MAIN_MODEL;}
     private void trace(Waiting w,String phase,long elapsed){try{eventBus.publish(CognitiveEventType.EXECUTION_TRACE,phase,"Model Gateway admission",null,

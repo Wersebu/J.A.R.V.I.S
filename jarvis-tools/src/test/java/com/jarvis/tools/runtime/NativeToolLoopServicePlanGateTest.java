@@ -263,7 +263,7 @@ class NativeToolLoopServicePlanGateTest {
     }
 
     @Test
-    void readOnlyExplorationRespectsTurnBudgetInsteadOfExtendingToHundredsOfTurns() {
+    void readOnlyExplorationRespectsExplicitUserTurnLimit() {
         CognitiveEventBus bus = new NoopBus();
         TaskPlanService plans = new TaskPlanService(new ObjectMapper(), "");
         PlanTool planTool = new PlanTool(plans, bus);
@@ -273,10 +273,11 @@ class NativeToolLoopServicePlanGateTest {
         }
         turns.add(text("Przeczytałem 9 plików, wszystko gotowe (wersja 2.0.28)."));
         RecordingProvider provider = new RecordingProvider(turns);
-        provider.delayMillis = 250; // 10 turns take ~2.5 s, the configured wall clock allows 1 s
+        provider.delayMillis = 0;
         // timeoutSeconds=1, maxCallsAgent=6: both would have stopped this loop before.
         NativeToolLoopService service = service(provider, planTool, plans, bus,
-                new ToolRuntimeProperties(true, 3, 3, 1, 1, "native", 5, 20, 2, 3, 6));
+                new ToolRuntimeProperties(true, 3, 3, 1, 0, "native", 5, 20, 2, 3, 6));
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"optionalMaxTurns",6);
 
         ToolCallingResult result = service.execute(request("conv-long"));
 

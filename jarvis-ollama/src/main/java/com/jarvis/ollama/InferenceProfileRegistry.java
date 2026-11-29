@@ -37,13 +37,15 @@ public class InferenceProfileRegistry implements org.springframework.beans.facto
         if(classification.equals("BACKGROUND"))background=true;
         if(classification.equals("INTERACTIVE")&&InferencePriorityContext.effective(type)!=AIJobType.BACKGROUND&&type!=AIJobType.MEMORY_AGENT)background=false;
         int priority = integer(prefix + "priority", background ? 50 : 10);
-        int timeout = integer(prefix + "timeout-seconds", id.equals("conversation-title") ? 20 : id.equals("coding")?300:180);
+        int timeout = integer(prefix + "timeout-seconds", id.equals("conversation-title") ? 20 : 0);
+        if (env.getProperty("jarvis.execution.adaptive", Boolean.class, true)
+            && !java.util.Set.of("conversation-title","acknowledgment","progress","warmup").contains(id)) input = Integer.MAX_VALUE;
         input = integer(prefix + "input-tokens", input); output = integer(prefix + "output-tokens", output);
         String model = env.getProperty("jarvis.inference." + prefix + "model", "");
         ReasoningLevel reasoning = ReasoningLevel.valueOf(env.getProperty("jarvis.inference." + prefix + "reasoning",
             id.equals("main-conversation") || id.equals("agent-execution") || id.equals("orchestration") || id.equals("conversation-title") || id.startsWith("memory") || id.startsWith("tool-") ? "LOW" : id.equals("coding")?"HIGH":"MEDIUM").toUpperCase(java.util.Locale.ROOT));
         Selection selection = Selection.valueOf(env.getProperty("jarvis.inference." + prefix + "selection", "EXTRACTIVE").toUpperCase(java.util.Locale.ROOT));
-        if (physicalContext() < 512 || input < 1 || output < 1 || priority < 0 || priority > 100 || timeout < 1)
+        if (physicalContext() < 512 || input < 1 || output < 1 || priority < 0 || priority > 100 || timeout < 0)
             throw new IllegalArgumentException("Invalid inference profile: " + id);
         return new Profile(id, model, input, output, reasoning, priority, timeout * 1000L, background, selection,
             env.getProperty("jarvis.inference."+prefix+"resource-class",background?"BACKGROUND":"INTERACTIVE"));

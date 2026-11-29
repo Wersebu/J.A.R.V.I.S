@@ -6,6 +6,13 @@ server:
   port: 8080
 
 jarvis:
+  execution:
+    adaptive: true
+    max-turns: 0 # Optional user cap; 0 means no total turn limit.
+    max-active-tasks: 0 # Optional user cap; hardware admission remains enabled.
+  resources:
+    minimum-free-ram-bytes: 0 # Optional host reserve; JVM always retains 5% admission reserve.
+    minimum-free-vram-bytes: 0 # Optional additional reserve; model-load VRAM checks remain mandatory.
   version: "2.24.0-SNAPSHOT"
   websocket:
     max-text-message-size: 4194304
@@ -31,8 +38,8 @@ jarvis:
     reserved-interactive: ${JARVIS_RESERVED_INTERACTIVE:0}
     # Best-effort prompt burst spacing; generation remains concurrent. 0 disables it.
     background-submit-spacing-millis: 250
-    max-waiting: 128
-    queue-timeout-millis: 300000
+    max-waiting: 0
+    queue-timeout-millis: 0
   inference:
     physical-context-window: 24576
     max-offered-tools: 16
@@ -45,21 +52,17 @@ jarvis:
         timeout-seconds: 20
         classification: BACKGROUND
       memory-extraction:
-        input-tokens: 4096
         output-tokens: 768
         reasoning: LOW
         priority: 80
       memory-decision:
-        input-tokens: 4096
         output-tokens: 768
         reasoning: LOW
         priority: 80
       research:
-        input-tokens: 8192
         output-tokens: 2048
         priority: 50
       planning:
-        input-tokens: 8192
         output-tokens: 1024
         priority: 40
   companion:
@@ -330,8 +333,8 @@ jarvis:
   conversation:
     history:
       enabled: true
-      max-messages: 30
-      max-characters: 30000
+      max-messages: 0
+      max-characters: 0
       include-tool-results: true
       include-system-events: false
       include-thinking: false

@@ -24,9 +24,13 @@
       "maximum": 100
     },
     "timeoutSeconds": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 3600
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 2147483647,
+      "description": "Optional user deadline in seconds, including queue wait. Omitted/null/0 means no task deadline."
     },
     "maxAttempts": {
       "const": 1

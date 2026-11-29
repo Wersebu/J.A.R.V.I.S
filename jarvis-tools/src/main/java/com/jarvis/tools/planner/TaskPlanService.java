@@ -29,8 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class TaskPlanService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TaskPlanService.class);
-    static final int MAX_STEPS = 40;
-    static final int MAX_TEXT = 400;
+
 
     private final ObjectMapper objectMapper;
     private final Path storageDir;
@@ -59,7 +58,6 @@ public class TaskPlanService {
         List<String> titles = stepTitles == null ? List.of() : stepTitles.stream()
                 .map(TaskPlanService::clean)
                 .filter(title -> !title.isBlank())
-                .limit(MAX_STEPS)
                 .toList();
         if (titles.isEmpty()) {
             throw new IllegalArgumentException("A plan needs at least one non-blank step.");
@@ -120,7 +118,7 @@ public class TaskPlanService {
         boolean anyActive = steps.stream().anyMatch(step -> step.status() == StepStatus.IN_PROGRESS);
         for (String raw : stepTitles == null ? List.<String>of() : stepTitles) {
             String title = clean(raw);
-            if (title.isBlank() || steps.size() >= MAX_STEPS) {
+            if (title.isBlank()) {
                 continue;
             }
             StepStatus status = anyActive ? StepStatus.PENDING : StepStatus.IN_PROGRESS;
@@ -191,16 +189,22 @@ public class TaskPlanService {
     }
 
     private void save(TaskPlan plan) {
-        plans.put(plan.conversationId(), plan);
         Path file = file(plan.conversationId());
         if (file == null) {
+            plans.put(plan.conversationId(), plan);
             return;
         }
         try {
             Files.createDirectories(file.getParent());
-            objectMapper.writeValue(file.toFile(), plan);
+            Path temporary=Files.createTempFile(file.getParent(),"plan-",".tmp");
+            try {
+                objectMapper.writeValue(temporary.toFile(), plan);
+                try { Files.move(temporary,file,java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
+                catch(java.nio.file.AtomicMoveNotSupportedException unsupported) { Files.move(temporary,file,java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
+            } finally { Files.deleteIfExists(temporary); }
+            plans.put(plan.conversationId(), plan);
         } catch (IOException exception) {
-            LOGGER.warn("[PLANNER] could not persist plan conversationId={} error={}", plan.conversationId(), exception.getMessage());
+            throw new IllegalStateException("Could not durably persist task plan", exception);
         }
     }
 
@@ -214,7 +218,7 @@ public class TaskPlanService {
 
     private static String clean(String value) {
         String text = value == null ? "" : value.strip().replaceAll("\\s+", " ");
-        return text.length() > MAX_TEXT ? text.substring(0, MAX_TEXT) : text;
+        return text;
     }
 
     /**

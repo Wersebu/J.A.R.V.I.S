@@ -54,11 +54,25 @@ class CompanionTasksTest {
         assertThrows(ResponseStatusException.class,()->tasks.submit("alice",request("",50)));
         assertThrows(ResponseStatusException.class,()->tasks.submit("alice",request("x",101)));
     }}
+    @Test void omittedTimeoutAndQueueBeyondFormerCapacityAreAccepted() throws Exception {
+        ChatService chat=mock(ChatService.class);var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+        when(chat.chat(any())).thenAnswer(i->{entered.countDown();release.await();return new ChatResponse("done");});
+        try(var tasks=new CompanionTasks(chat,1)) {
+            var first=tasks.submit("alice",new CompanionTasks.Request("work","TASK",50,null,1));
+            assertTrue(entered.await(2,TimeUnit.SECONDS));
+            for(int i=0;i<140;i++)tasks.submit("alice",new CompanionTasks.Request("queued","TASK",50,0,1));
+            assertEquals(141,tasks.list("alice").size());
+            assertEquals("RUNNING",tasks.get("alice",first.taskId()).state());
+            assertThrows(ResponseStatusException.class,()->tasks.submit("alice",new CompanionTasks.Request("bad","TASK",50,-1,1)));
+            tasks.submit("alice",new CompanionTasks.Request("long optional timeout","TASK",50,7200,1));
+        } finally {release.countDown();}
+    }
     @Test void boundedAdmissionAndReplayGap() throws Exception {
         ChatService chat=mock(ChatService.class);CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
         when(chat.chat(any())).thenAnswer(i->{entered.countDown();release.await();return new ChatResponse("done");});
         try(var tasks=new CompanionTasks(chat,1)) {
             tasks.submit("alice",request("block",50));assertTrue(entered.await(2,TimeUnit.SECONDS));
+            org.springframework.test.util.ReflectionTestUtils.setField(tasks,"optionalMaxActiveTasks",128);
             for(int i=1;i<128;i++)tasks.submit("alice",request("queued",50));
             var rejection=assertThrows(ResponseStatusException.class,()->tasks.submit("alice",request("overflow",50)));
             assertEquals(429,rejection.getStatusCode().value());
