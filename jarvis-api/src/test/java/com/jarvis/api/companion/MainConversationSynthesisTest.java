@@ -13,6 +13,27 @@ import java.util.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 class MainConversationSynthesisTest {
+ @Test void narrationReceivesNaturalFailureMeaningWhileOriginalEvidenceIsPreserved(){
+  String evidence="{\"outcomes\":[{\"state\":\"FAILED\",\"error\":\"AUTHORIZATION_CANCELLED\",\"result\":\"AUTHORIZATION_CANCELLED\"},{\"state\":\"COMPLETED\",\"result\":\"USD 3.91\"}]}";
+  assertThat(AggregateEvidenceGuard.publicEvidence(evidence)).doesNotContain("AUTHORIZATION_CANCELLED").contains("authorization was cancelled","USD 3.91");
+  assertThat(evidence).contains("AUTHORIZATION_CANCELLED");
+ }
+ @Test void partialAggregationReleasesContentBeforeGenerationFinishes(){
+  var memory=mock(ConversationMemoryService.class);when(memory.getMessages(anyString())).thenReturn(List.of());
+  var delivery=new TaskResultDelivery(memory,mock(ConversationRepository.class));var router=mock(BrainRouter.class);
+  when(router.select(any(com.jarvis.common.dto.ChatRequest.class))).thenReturn(new Brain(BrainType.FAST,"fake","m",""));
+  var provider=mock(AIProvider.class);when(provider.provider()).thenReturn("fake");when(provider.supportsStreamingChat()).thenReturn(true);
+  var visible=new ArrayList<String>();
+  when(provider.streamChat(any(),anyList(),anyList(),anyMap(),any(),any())).thenAnswer(i->{
+   java.util.function.Consumer<ModelStreamEvent> sink=i.getArgument(5);
+   sink.accept(ModelStreamEvent.content("{\"action\":\"DIRECT\",\"answer\":\"Confirmed result. "));
+   assertThat(String.join("",visible)).isEqualTo("Confirmed result. ");
+   sink.accept(ModelStreamEvent.content("Gmail could not be read.\"}"));
+   assertThat(visible.size()).isGreaterThanOrEqualTo(2);
+   return new ModelResponse("{\"action\":\"DIRECT\",\"answer\":\"Confirmed result. Gmail could not be read.\"}","",List.of(),"stop",null);
+  });delivery.configureSynthesis(List.of(provider),router);
+  assertThat(delivery.synthesize("alice","conversation","{\"outcomes\":[{\"state\":\"COMPLETED\",\"result\":\"Confirmed result\"},{\"state\":\"FAILED\",\"name\":\"Gmail\"}]}",visible::add)).isEqualTo(String.join("",visible));
+ }
  @Test void failedSourceVenueIsRejectedBeforeAnyVisibleChunk(){
   var memory=mock(ConversationMemoryService.class);when(memory.getMessages(anyString())).thenReturn(List.of());var delivery=new TaskResultDelivery(memory,mock(ConversationRepository.class));var router=mock(BrainRouter.class);var brain=new Brain(BrainType.FAST,"fake","m","");when(router.select(any(com.jarvis.common.dto.ChatRequest.class))).thenReturn(brain);
   var provider=mock(AIProvider.class);when(provider.provider()).thenReturn("fake");when(provider.supportsStreamingChat()).thenReturn(true);String raw="{\"action\":\"DIRECT\",\"answer\":\"CSS na NASDAQ: brak danych\"}";

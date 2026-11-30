@@ -23,6 +23,9 @@ final class ToolFailureClassifier {
         }
         String code = normalize(result.errorCode());
         String text = normalize(result.errorCode() + " " + result.errorMessage() + " " + result.message() + " " + result.data());
+        if (result.requiresApproval() || containsAny(code, "unauthorized", "forbidden", "permission_denied", "authorization", "authentication", "missing_scope", "missing_credentials", "access_denied", "cancelled")) {
+            return new ToolRecoveryHint(ToolErrorCategory.REQUIRES_USER, ToolRecoveryReason.NONE, "", "Authorization or user action required.");
+        }
         if (containsAny(code, "session_not_connected", "stale_session", "not_connected")
                 || containsAny(text, "requested studio_id is not connected", "studio id is not connected",
                 "session not connected", "stale session", "temporarily disconnected")) {
@@ -40,10 +43,11 @@ final class ToolFailureClassifier {
             return new ToolRecoveryHint(ToolErrorCategory.RECOVERABLE, ToolRecoveryReason.TARGET_NOT_FOUND, "",
                     "Target path was not found; search and retry when a candidate path is available.");
         }
-        if (containsAny(code, "timeout", "temporarily_disconnected", "transient")
+        if (containsAny(code, "timeout", "temporarily_disconnected", "temporarily_unavailable", "service_unavailable", "rate_limit", "http_429", "http_502", "http_503", "http_504", "transient")
                 || containsAny(text, "timeout", "temporarily unavailable", "try again")) {
+            if (isWrite(action)) return new ToolRecoveryHint(ToolErrorCategory.TERMINAL, ToolRecoveryReason.NONE, "", "Write outcome is unknown; verify before repeating.");
             return new ToolRecoveryHint(ToolErrorCategory.RETRYABLE_TRANSIENT, ToolRecoveryReason.RETRYABLE_TRANSIENT, "",
-                    "Transient tool failure; retry once.");
+                    "Transient read failure; recover with backoff.");
         }
         if (result.requiresApproval()) {
             return new ToolRecoveryHint(ToolErrorCategory.REQUIRES_USER, ToolRecoveryReason.NONE, "", "Approval required.");

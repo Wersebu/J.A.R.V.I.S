@@ -79,7 +79,7 @@ public class GmailTool implements JarvisTool, ToolSchemaProvider {
 
     @Override
     public ToolDefinition definition() {
-        ToolArgumentDefinition query = arg("query", false, "Gmail search query, e.g. from:anna newer_than:7d subject:faktura has:attachment");
+        ToolArgumentDefinition query = arg("query", false, "Gmail search query. Sender/organization requests use from: (e.g. from:PMT), not label:. Use label: only for an explicitly requested Gmail label. For ambiguous names, inspect sender headers; broaden to a phrase/domain query if insufficient results.");
         ToolArgumentDefinition bodies = new ToolArgumentDefinition("bodies", "boolean", false,
                 "Include each message's text (up to maxChars, default 1500), so one call is enough to summarize them all");
         ToolArgumentDefinition limit = intArg("limit", "Messages per page: 1-25 (default 10)");
@@ -101,7 +101,7 @@ public class GmailTool implements JarvisTool, ToolSchemaProvider {
                         arg("query", false, "Optional extra filter, e.g. from:anna"), bodies, limit, pageToken, maxChars),
                 op("SEARCH", "Search mail with Gmail query syntax (default in:inbox). FOLLOW-UPS about the mails just listed ('any of "
                         + "them', 'those', 'these') use within=previous with only the new condition, e.g. query=has:attachment - never "
-                        + "a new search of the whole mailbox.", ToolSafetyLevel.READ, false,
+                        + "a new search of the whole mailbox. For latest N messages use limit=N, inspect sender identity, and adapt query if insufficient matches; never infer a Gmail label from an organization name.", ToolSafetyLevel.READ, false,
                         query, arg("within", false, "previous = narrow the last list of this conversation"), bodies, limit, pageToken, maxChars),
                 op("READ", "One message: headers, text (HTML converted), attachments list. 'the second one' = index=2.",
                         ToolSafetyLevel.READ, false, index, arg("id", false, "Message id from results, instead of index"), maxChars),
@@ -136,9 +136,7 @@ public class GmailTool implements JarvisTool, ToolSchemaProvider {
                 case "CONNECT" -> connect(user);
                 case "DISCONNECT" -> oauth.disconnect(user, GoogleService.GMAIL);
                 case "UNREAD" -> client.list(user, conversation, ("is:unread in:inbox " + GmailClient.text(args, "query")).strip(), args);
-                case "SEARCH" -> client.list(user, conversation,
-                        GmailClient.text(args, "query").isBlank() && !"previous".equalsIgnoreCase(GmailClient.text(args, "within"))
-                                ? "in:inbox" : GmailClient.text(args, "query"), args);
+                case "SEARCH" -> search(user, conversation, args);
                 case "READ" -> client.read(user, conversation, args);
                 case "THREAD" -> client.thread(user, conversation, args);
                 case "ATTACHMENT" -> shareWithUser(user, client.attachment(user, conversation, args));
@@ -156,6 +154,19 @@ public class GmailTool implements JarvisTool, ToolSchemaProvider {
             LOGGER.warn("[GMAIL] operation={} failed: {}", operation, exception.getClass().getSimpleName());
             return failure(request, operation, "GMAIL_FAILED", "Nie udało się wykonać operacji Gmail.");
         }
+    }
+
+    private Map<String,Object> search(String user,String conversation,Map<String,Object> args){
+        String query=GmailClient.text(args,"query");boolean previous="previous".equalsIgnoreCase(GmailClient.text(args,"within"));
+        var data=new LinkedHashMap<String,Object>(client.list(user,conversation,query.isBlank()&&!previous?"in:inbox":query,args));
+        int requested=GmailClient.number(args,"limit",10,1,25);
+        if(data.get("messages") instanceof List<?> messages&&messages.size()<requested){
+            data.put("searchGuidance",data.containsKey("nextPageToken")
+                ?"Fewer messages than requested are on this page. Continue with nextPageToken before concluding."
+                :previous?"Fewer matches than requested. Try alternative conditions within the same previous list; do not broaden mailbox scope."
+                :"Fewer matches than requested. For a sender or organization request, try an alternative sender phrase or verified domain and inspect From headers before concluding. Gmail search is case-insensitive: repeating from: clauses with case changes does not broaden it. After an empty from: search, search the plain organization-name phrase across the mailbox, then verify sender identity from headers. Do not invent a label or broaden an explicitly requested label scope.");
+        }
+        return data;
     }
 
     private Map<String, Object> status(String user) {

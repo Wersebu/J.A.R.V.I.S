@@ -57,6 +57,15 @@ class SemanticOrchestratorTest {
     private ModelResponse response(String json){return new ModelResponse(json,"",List.of(),"stop",new ModelUsage(10,5,15));}
     private String plan(String tools,String dependencies){return "{\"action\":\"DELEGATE\",\"answer\":\"\",\"tools\":[],\"agents\":[{\"kind\":\"RETRIEVAL\",\"key\":\"a\",\"name\":\"Kurs dolara\",\"goal\":\"Read USD-PLN\",\"tools\":"+tools+",\"dependsOn\":"+dependencies+"}]}";}
 
+    @Test void singularExplicitFamilyIsNormalizedWithoutInventingCapabilitiesOrAnotherPlan()throws Exception{
+        var engine=engine();
+        when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response(mapper.writeValueAsString(Map.of("action","DELEGATE","answer","","families",List.of("fx"),"deliverables",List.of(Map.of("subject","currency-rates","name","Currency rates","goal","Read USD and EUR rates","family","fx","requiresResearch",false))))));
+        assertEquals("DELEGATE",engine.orchestrate("owner","conversation","singular","Read USD and EUR rates",brain).action());
+        verify(provider,times(1)).toolChat(any(),anyList(),anyList(),any());
+        var agents=org.mockito.ArgumentCaptor.forClass(List.class);verify(tasks).submitOrchestration(anyString(),anyString(),anyString(),anyString(),agents.capture(),anySet(),eq(false));
+        assertEquals(List.of("fx__quote"),((com.jarvis.common.companion.AutonomousOrchestration.Agent)agents.getValue().getFirst()).tools());
+    }
+
     @Test void independentResearchDeliverablesCreateTasksEvenWhenModelLabelsTheEnvelopeTools(){
         var engine=engine();var units=new ArrayList<Map<String,Object>>();for(int i=0;i<4;i++)units.add(Map.of("name","Output "+i,"goal","Independent deliverable "+i,"families",List.of("fx"),"requiresResearch",i==3,"subject","entity-"+i));
         units.add(Map.of("name","Historical detail","goal","Historical series for entity 3","families",List.of("fx"),"requiresResearch",true,"subject","entity-3"));

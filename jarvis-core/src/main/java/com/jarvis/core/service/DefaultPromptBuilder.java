@@ -339,6 +339,7 @@ public class DefaultPromptBuilder implements PromptBuilder {
     }
 
     private String systemPrompt() {
+        Clock runtimeClock=com.jarvis.common.companion.TaskExecutionContext.clock(clock);
         return """
                 AI identity:
                 %s
@@ -350,8 +351,11 @@ public class DefaultPromptBuilder implements PromptBuilder {
 
                 Current date: %s
                 Current time: %s
+                Runtime timezone: %s. This is a server timezone, not evidence of the user location.
+                Resolve relative dates from this runtime context, never model training dates.
+                No user location is implied; ask if weather location cannot be resolved from authenticated context.
 
-                """.formatted(com.jarvis.common.prompt.IdentityPromptPolicy.migrate(systemPromptService.load()), LocalDate.now(clock), LocalTime.now(clock).format(TIME_FORMATTER));
+                """.formatted(com.jarvis.common.prompt.IdentityPromptPolicy.migrate(systemPromptService.load()), LocalDate.now(runtimeClock), LocalTime.now(runtimeClock).format(TIME_FORMATTER),runtimeClock.getZone());
     }
 
     private String knowledgeBlock(KnowledgeContext knowledgeContext) {

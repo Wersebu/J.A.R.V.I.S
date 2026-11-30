@@ -114,7 +114,8 @@ public class ModelExecutionStage implements PipelineStage {
                 if(repair>0)throw new AIProviderException("ADMISSION_RESPONSE_CONTRADICTION: accepted work cannot be denied");
                 messages.add(com.jarvis.common.ai.ModelMessage.system("Your previous acknowledgment contradicted the verified admission and was withheld. The task is already accepted; do not delegate again, deny access globally or claim results. Briefly acknowledge the work in your normal personality without technical labels."));
             }
-            if(admittedReply)pending.forEach(chunk->streamAnswerChunk(context,chunk,state));
+            // Admission is a short, validated atomic receipt, not replayed token streaming.
+            if(admittedReply)streamAnswerChunk(context,response.content(),state);
             if(response.hasToolCalls()||response.content()==null||response.content().isBlank()||java.util.Set.of("length","max_tokens").contains(response.finishReason()))throw new com.jarvis.common.ai.AIProviderException("INVALID_FINAL_ANSWER");
             state.finishedEvent=GenerationFinishedEvent.create(context.conversationId(),(System.nanoTime()-answerStarted)/1_000_000,context.brain().type(),context.model(),response.usage().promptTokens(),response.usage().completionTokens(),null);
             return finishStreamedUserFacingResponse(context,response.content(),state).withMetadata("mainModelAction",MainModelActionType.FINAL_ANSWER.name());

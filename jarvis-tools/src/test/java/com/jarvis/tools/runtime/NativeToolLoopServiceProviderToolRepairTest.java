@@ -54,6 +54,13 @@ class NativeToolLoopServiceProviderToolRepairTest {
             new Brain(BrainType.FAST,"stub","stub-model","stub","",0L,ReasoningLevel.LOW),KnowledgeMode.FAST)));
         return result[0];
     }
+    @Test void transientInfrastructureRecoveryKeepsCompletedToolResults(){
+        Deque<Object> turns=new ArrayDeque<>();turns.add(toolCallTurn("mcp_roblox_search_game_tree__call",Map.of("query","files")));
+        turns.add("Model transport status 503 temporarily unavailable");turns.add("Model transport status 503 temporarily unavailable");turns.add(textTurn("Verified result after infrastructure recovery."));
+        var provider=new ScriptedFailureProvider(turns);var manager=new FakeToolManager();
+        var result=background(newService(provider,manager,robloxRegistry()));
+        assertThat(result.finalAnswer()).contains("Verified result");assertThat(manager.executedTools()).hasSize(1);assertThat(provider.callCount()).isEqualTo(4);
+    }
     @Test void backgroundContextFailureRecoversWithoutRepeatingSuccessfulTools(){
         Deque<Object> turns=new ArrayDeque<>();turns.add(toolCallTurn("mcp_roblox_search_game_tree__call",Map.of("query","files")));
         turns.add("CONTEXT_BUDGET_EXCEEDED: mandatory native context");turns.add(textTurn("Zweryfikowany wynik na podstawie odczytu."));
@@ -207,6 +214,8 @@ class NativeToolLoopServiceProviderToolRepairTest {
     void connectionFailureIsNeverTreatedAsAMalformedToolCallRepair() {
         Deque<Object> turns = new ArrayDeque<>();
         turns.add(CONNECTION_FAILURE_ERROR);
+        turns.add(CONNECTION_FAILURE_ERROR);
+        turns.add(CONNECTION_FAILURE_ERROR);
         turns.add(textTurn("")); // handleProviderFailure's own fallbackTextTurn
         ScriptedFailureProvider provider = new ScriptedFailureProvider(turns);
         FakeToolManager toolManager = new FakeToolManager();
@@ -219,11 +228,9 @@ class NativeToolLoopServiceProviderToolRepairTest {
                 KnowledgeMode.FAST
         ));
 
-        // No repair cycle: exactly 1 failed call + 1 fallbackTextTurn call, going straight to
-        // handleProviderFailure - a connection failure retried with "fix your JSON" guidance could
-        // never help and must not consume the repair budget.
-        assertThat(provider.callCount()).isEqualTo(2);
-        assertThat(provider.toolCountPerCall().get(1)).isEqualTo(0);
+        // Three identical transport failures without progress stop; JSON repair is not used.
+        assertThat(provider.callCount()).isEqualTo(4);
+        assertThat(provider.toolCountPerCall().get(3)).isEqualTo(0);
         assertThat(result.finalAnswer()).contains("Connection refused");
     }
 

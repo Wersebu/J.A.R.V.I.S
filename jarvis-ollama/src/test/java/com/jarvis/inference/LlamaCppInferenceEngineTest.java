@@ -19,6 +19,22 @@ class LlamaCppInferenceEngineTest {
   var gate=new EngineAccessGate();try(var x=gate.exclusive()){gate.activate("llamacpp");}engine=new LlamaCppInferenceEngine(new ObjectMapper(),properties,manager,gate);brain=new Brain(BrainType.FAST,"llamacpp","m.gguf","","",0,ReasoningLevel.LOW,"config-1");
  }
  @AfterEach void close(){server.stop(0);}
+ @Test void contentAndReasoningReachCallerBeforeServerCompletes()throws Exception{
+  var received=new java.util.concurrent.CountDownLatch(1);var live=new AtomicBoolean();
+  server.removeContext("/v1/chat/completions");server.createContext("/v1/chat/completions",e->{
+   e.getRequestBody().readAllBytes();e.getResponseHeaders().add("Content-Type","text/event-stream");e.sendResponseHeaders(200,0);
+   try(var body=e.getResponseBody()){
+    body.write(("data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"reason\"}}]}\n\n"
+     +"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"First \"}}]}\n\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));body.flush();
+    try{live.set(received.await(1,java.util.concurrent.TimeUnit.SECONDS));}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+    body.write("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"second\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+   }
+  });
+  var events=new ArrayList<ModelStreamEvent>();var result=engine.streamChat(brain,List.of(ModelMessage.user("hello")),List.of(),Map.of(),AIJobType.CHAT,e->{events.add(e);if(e.type()==ModelStreamEvent.Type.CONTENT)received.countDown();});
+  assertThat(live).isTrue();assertThat(result.content()).isEqualTo("First second");
+  assertThat(events.stream().filter(e->e.type()==ModelStreamEvent.Type.CONTENT).map(ModelStreamEvent::text)).containsExactly("First ","second");
+  assertThat(events.stream().filter(e->e.type()==ModelStreamEvent.Type.REASONING).map(ModelStreamEvent::text)).containsExactly("reason");
+ }
  @Test void aggregateStreamsTextWithoutRequiringStructuredOutputOrSyntheticTools()throws Exception{
   response="data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Verified \"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"result\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
   doAnswer(i->{assertThat((Map<?,?>)i.getArgument(2)).isEmpty();assertThat((List<?>)i.getArgument(1)).isEmpty();return null;}).when(manager).validateCapabilities(anyList(),anyList(),anyMap());

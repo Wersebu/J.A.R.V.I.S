@@ -7,7 +7,7 @@ import java.util.*;
 /** Progress follows evidence, not a changing request ID, query wording or fetch timestamp. */
 final class EvidenceFingerprint {
     private static final Set<String> VOLATILE=Set.of("requestid","conversationid","timestamp","durationms","elapsedms",
-        "query","offset","limit","startline","endline","outputid","observedat","fetchedat","requestedat");
+        "query","offset","limit","startline","endline","outputid","observedat","fetchedat","requestedat","retrievedat","executionevidenceref");
     private EvidenceFingerprint(){}
     static String of(Object data) {
         try {var digest=MessageDigest.getInstance("SHA-256");append(digest,data);return HexFormat.of().formatHex(digest.digest());}

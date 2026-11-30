@@ -50,6 +50,14 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
                 """);
             messages.set(0,ModelMessage.system(messages.getFirst().content()+"\nAVAILABLE TOOL FAMILIES (authoritative runtime capabilities; connection state is checked by tools):\n"+catalog));
             route=decide(owner,conversation,requestId,provider,brain,messages,routeSchema(),true,decision->{
+                // Some native models use the singular spelling for one explicit family. Normalize
+                // only that lossless shape; existing catalog and scope checks still authorize it.
+                for(var unit:decision.path("deliverables")){
+                    if(!unit.has("families")&&unit.path("family").isTextual()&&unit instanceof com.fasterxml.jackson.databind.node.ObjectNode value){
+                        value.putArray("families").add(unit.path("family").asText());value.remove("family");
+                    }
+                    if(!unit.path("families").isArray())throw new IllegalArgumentException("Every deliverable requires families as an array of exact catalog family names, not capability names");
+                }
                 // Parent families are redundant routing metadata. Derive a missing parent list
                 // only from the model's explicit child selections; registry/operation checks follow.
                 if(Set.of("DELEGATE","TOOLS").contains(decision.path("action").asText())&&familyNames(decision.path("families")).isEmpty()&&decision.path("deliverables").isArray()){
@@ -223,7 +231,7 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
         if(action.equals("DIRECT")){if(decision.path("answer").asText().isBlank())throw new IllegalArgumentException("DIRECT needs an answer");return;}
         if(action.equals("TOOLS")){if(strings(decision.path("tools")).isEmpty()||!available.containsAll(strings(decision.path("tools"))))throw new IllegalArgumentException("TOOLS needs known capabilities");return;}
         var agents=decision.path("agents");if(!agents.isArray()||agents.isEmpty())throw new IllegalArgumentException("A plan needs at least one agent");
-        var keys=new HashSet<String>();for(var agent:agents){String key=agent.path("key").asText();if(key.isBlank()||key.length()>80||keys.contains(key)||!keys.containsAll(strings(agent.path("dependsOn"))))throw new IllegalArgumentException("Invalid DAG");
+        var keys=new HashSet<String>();for(var agent:agents){String key=agent.path("key").asText();if(key.isBlank())throw new IllegalArgumentException("Each agent requires key, kind (RETRIEVAL or ANALYSIS), name, goal, tools (array of exact capability names), and dependsOn (array of earlier keys). Use tools and dependsOn, not capabilities or dependencies.");if(key.length()>80||keys.contains(key)||!keys.containsAll(strings(agent.path("dependsOn"))))throw new IllegalArgumentException("Invalid DAG: keys must be unique and dependsOn must contain only earlier agent keys");
             if(!Set.of("RETRIEVAL","ANALYSIS").contains(agent.path("kind").asText())||(agent.path("kind").asText().equals("RETRIEVAL")&&strings(agent.path("tools")).isEmpty()))throw new IllegalArgumentException("RETRIEVAL requires applicable tools; kind must be RETRIEVAL or ANALYSIS");
             if(agent.path("name").asText().isBlank()||agent.path("name").asText().length()>120||agent.path("goal").asText().isBlank()||agent.path("goal").asText().length()>16000||!available.containsAll(strings(agent.path("tools"))))throw new IllegalArgumentException("Invalid agent scope");keys.add(key);}
     }

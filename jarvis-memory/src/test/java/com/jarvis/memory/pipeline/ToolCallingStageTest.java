@@ -33,6 +33,27 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ToolCallingStageTest {
 
+    @Test void toolAssistedAnswerIsGeneratedIncrementallyRatherThanReplayed()throws Exception{
+        var provider=org.mockito.Mockito.mock(AIProvider.class);
+        org.mockito.Mockito.when(provider.provider()).thenReturn("stub");org.mockito.Mockito.when(provider.supportsStreamingChat()).thenReturn(true);
+        var bus=org.mockito.Mockito.mock(CognitiveEventBus.class);
+        var stage=new ToolCallingStage(r->new ToolCallingResult(false,"",List.of(),List.of()),List.of(provider),new MainModelActionParser(new ObjectMapper()),new StoreAuditDatasetService(bus));
+        // ToolCallingStage publishes through the bus; observe it synchronously during generation.
+        org.springframework.test.util.ReflectionTestUtils.setField(stage,"cognitiveEventBus",bus);
+        var chunks=new ArrayList<String>();
+        org.mockito.Mockito.doAnswer(i->{if(i.getArgument(0)==CognitiveEventType.ANSWER_TOKEN)chunks.add((String)((Map<?,?>)i.getArgument(4)).get("text"));return null;}).when(bus).publish(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.anyMap());
+        org.mockito.Mockito.when(provider.streamChat(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.anyList(),org.mockito.ArgumentMatchers.anyList(),org.mockito.ArgumentMatchers.anyMap(),org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any())).thenAnswer(i->{
+            java.util.function.Consumer<com.jarvis.common.ai.ModelStreamEvent> sink=i.getArgument(5);
+            sink.accept(com.jarvis.common.ai.ModelStreamEvent.content("Verified "));assertThat(String.join("",chunks)).isEqualTo("Verified ");
+            sink.accept(com.jarvis.common.ai.ModelStreamEvent.content("result."));
+            return new com.jarvis.common.ai.ModelResponse("Verified result.","",List.of(),"stop",null);
+        });
+        var context=PipelineContext.initial("c","r",new ChatRequest("c","Read source"),e->{},e->{}).withExecution(new com.jarvis.brain.decision.ExecutionPlan(com.jarvis.brain.decision.TaskType.CONVERSATION,1.0,1,false,0,0,BrainType.FAST,"m",ReasoningLevel.LOW,"test"),new Brain(BrainType.FAST,"stub","m",""));
+        var result=new ToolCallingResult(true,"Buffered worker draft",List.of(),List.of(new ToolResult(true,"weather","GET","r","c",false,List.of(),"Read",Map.of("value",42),"","",false,"")));
+        var method=ToolCallingStage.class.getDeclaredMethod("streamToolFinalAnswer",PipelineContext.class,ToolCallingResult.class);method.setAccessible(true);
+        assertThat(method.invoke(stage,context,result)).isEqualTo("Verified result.");assertThat(chunks).containsExactly("Verified ","result.");
+    }
+
     @Test
     void likedSongsPlaybackIntentSurvivesFavoritePlaylistsDelegation() {
         AtomicReference<ToolCallingRequest> captured = new AtomicReference<>();

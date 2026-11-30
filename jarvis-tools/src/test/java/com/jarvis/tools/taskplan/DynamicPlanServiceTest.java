@@ -22,6 +22,16 @@ class DynamicPlanServiceTest {
         String next=plan.steps().getFirst().stepId();assertThrows(IllegalArgumentException.class,()->service.update("alice","task-a",5,next,"SKIPPED",null,null,null));
         plan=service.update("alice","task-a",5,next,"SKIPPED","Not needed",null,null);String last=plan.steps().get(1).stepId();plan=service.update("alice","task-a",6,last,"SKIPPED","No change needed",null,null);plan=service.complete("alice","task-a",7);assertEquals("COMPLETED",plan.status());assertEquals(8,plan.revision());
     }
+    @Test void authorizationWaitKeepsPlanAndSuccessfulEvidenceEditable(){
+        var service=service();var plan=service.create("alice","task-a","Read Gmail",List.of("Find sender"));
+        service.taskState("alice","task-a","WAITING_FOR_AUTHORIZATION",false);
+        assertEquals(plan,service.find("alice","task-a").orElseThrow());
+        service.taskState("alice","task-a","RUNNING",false);
+        var started=service.update("alice","task-a",plan.revision(),plan.steps().getFirst().stepId(),"IN_PROGRESS",null,null,null);
+        var receipt=service.recordEvidence("alice","task-a","gmail","SEARCH",true);
+        service.update("alice","task-a",started.revision(),started.steps().getFirst().stepId(),"COMPLETED","Read verified",null,receipt.evidenceRef());
+        assertTrue(service.verifiedComplete("alice","task-a"));
+    }
     @Test void ownershipCrossTaskEvidenceAndCancellation(){
         var service=service();var p=service.create("alice","task-a","Task A",List.of("Read"));service.create("alice","task-b","Task B",List.of("Check"));assertTrue(service.find("bob","task-a").isEmpty());
         assertThrows(IllegalArgumentException.class,()->service.add("bob","task-a",1,"Inject",null,0));

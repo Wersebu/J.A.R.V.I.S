@@ -55,6 +55,24 @@ class OllamaProviderNativeToolChatStreamingTest {
         }
     }
 
+    @Test void contentAndReasoningReachTheCallerBeforeHttpGenerationCompletes()throws Exception{
+        var received=new java.util.concurrent.CountDownLatch(1);var live=new java.util.concurrent.atomic.AtomicBoolean();
+        server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/api/chat",exchange->{
+            exchange.getRequestBody().readAllBytes();exchange.sendResponseHeaders(200,0);
+            try(var body=exchange.getResponseBody()){
+                body.write(("{\"message\":{\"thinking\":\"reason\"},\"done\":false}\n"
+                    +"{\"message\":{\"content\":\"First \"},\"done\":false}\n").getBytes(StandardCharsets.UTF_8));body.flush();
+                try{live.set(received.await(3,java.util.concurrent.TimeUnit.SECONDS));}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+                body.write("{\"message\":{\"content\":\"second\"},\"done\":true,\"done_reason\":\"stop\"}\n".getBytes(StandardCharsets.UTF_8));
+            }
+        });server.start();
+        var events=new ArrayList<com.jarvis.common.ai.ModelStreamEvent>();
+        var result=newProvider(new RecordingCognitiveEventBus()).streamChat(new Brain(BrainType.FAST,"ollama","gemma4:12b",""),List.of(ModelMessage.user("hello")),List.of(),Map.of(),AIJobType.CHAT,event->{events.add(event);if(event.type()==com.jarvis.common.ai.ModelStreamEvent.Type.CONTENT)received.countDown();});
+        assertThat(live).isTrue();assertThat(result.content()).isEqualTo("First second");
+        assertThat(events.stream().filter(e->e.type()==com.jarvis.common.ai.ModelStreamEvent.Type.CONTENT).map(com.jarvis.common.ai.ModelStreamEvent::text)).containsExactly("First ","second");
+        assertThat(events.stream().filter(e->e.type()==com.jarvis.common.ai.ModelStreamEvent.Type.REASONING).map(com.jarvis.common.ai.ModelStreamEvent::text)).containsExactly("reason");
+    }
     @Test void toolFramesAccumulateWithoutReplacingPreviousCalls()throws IOException{
         startServer("{\"message\":{\"tool_calls\":[{\"function\":{\"index\":0,\"name\":\"weather__get\",\"arguments\":{\"location\":\"Warsaw\"}}}]},\"done\":false}\n"
             +"{\"message\":{\"tool_calls\":[{\"function\":{\"index\":1,\"name\":\"web__search_web\",\"arguments\":{\"query\":\"BTC\"}}}]},\"done\":false}\n"

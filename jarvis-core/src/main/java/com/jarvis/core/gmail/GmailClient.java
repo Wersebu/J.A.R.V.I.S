@@ -675,7 +675,7 @@ public class GmailClient implements GmailDraftService {
         return value;
     }
 
-    private static int number(Map<String, Object> args, String key, int fallback, int min, int max) {
+    static int number(Map<String, Object> args, String key, int fallback, int min, int max) {
         String value = text(args, key);
         if (value.isBlank()) return fallback;
         try {

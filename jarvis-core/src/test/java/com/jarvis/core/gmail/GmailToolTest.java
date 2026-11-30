@@ -231,6 +231,14 @@ class GmailToolTest {
         return call("owner", "c1", "CONNECT");
     }
 
+    @Test void insufficientSearchResultsPromptSemanticRecoveryWithoutChangingTheQuery(){
+        connectOwner();
+        var result=call("owner","c","SEARCH","query","from:PMT has:attachment","limit",5);
+        assertThat(result.success()).isTrue();assertThat(result.data().get("searchGuidance").toString()).contains("alternative sender phrase","From headers","Do not invent a label");
+        assertThat(result.data().get("query")).isEqualTo("from:PMT has:attachment");
+        assertThat(call("owner","c","SEARCH","query","from:PMT","limit",5).data().get("searchGuidance").toString()).contains("nextPageToken");
+    }
+
     @Test
     void connectRunsConsentOnTheUsersPcButExchangesAndEncryptsTheTokenInCore() throws Exception {
         ToolResult connected = connectOwner();
