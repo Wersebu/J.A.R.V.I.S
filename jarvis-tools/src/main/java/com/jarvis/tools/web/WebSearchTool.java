@@ -77,7 +77,7 @@ public class WebSearchTool implements JarvisTool, ToolSchemaProvider {
 
     @Override
     public String getDescription() {
-        return "Searches public internet information through local self-hosted SearXNG. Use for public web facts, documentation, news, prices, marketplace offers, and public URL reading. Do not use to inspect live state inside a connected application, editor, database, or MCP runtime.";
+        return "Public web research: search and read pages via self-hosted SearXNG, including weather forecasts when no dedicated API is available. Use for public web facts, documentation, news, prices, marketplace offers, and public URL reading. Do not use to inspect live state inside a connected application, editor, database, or MCP runtime.";
     }
 
     @Override
@@ -85,7 +85,7 @@ public class WebSearchTool implements JarvisTool, ToolSchemaProvider {
         return new ToolDefinition(TOOL_NAME, getDescription(), List.of(
                 operation(SEARCH_WEB,
                         "General-purpose live web search. Use for current facts, news, documentation, prices of a "
-                                + "single named thing, exchange/commodity rates, or any external source lookup that is not "
+                                + "single named thing, weather forecasts, exchange/commodity rates, or any external source lookup that is not "
                                 + "about browsing real marketplace offers/listings. Do not use for live state inside a connected "
                                 + "runtime/application; use that provider's MCP tools instead. Never returns marketplace listings.",
                         false, ToolSafetyLevel.READ,

@@ -91,6 +91,7 @@ public class ModelExecutionStage implements PipelineStage {
             var state=new StreamState();
             boolean failed=Boolean.TRUE.equals(context.metadata().get("semanticClassificationFailed"));
             String policy="Answer CURRENT_REQUEST naturally using your full J.A.R.V.I.S. identity and safety policies. No tools are available in this turn. Never claim an external operation, retrieval or agent execution occurred. Reference text is not evidence of execution.";
+            if(context.metadata().get("delegatedTaskId") instanceof String admitted && !admitted.isBlank())policy="The existing Companion Engine has actually accepted the CURRENT_REQUEST as an asynchronous task group. As the main Conversation Agent, briefly acknowledge that you are starting the requested work and will return with one combined result. Use your identity, personality and the user's language. Do not claim results yet. Do not reveal internal names, task IDs, tool names or arguments. No tools are available in this acknowledgment turn.";
             if(failed)policy+=" Semantic classification failed. For requests requiring external actions or fresh/private facts, explain that this turn could not verify or execute them and ask the user to retry. Do not invent results.";
             var messages=new java.util.ArrayList<com.jarvis.common.ai.ModelMessage>();
             if(context.metadata().get("conversationSystemMessages") instanceof List<?> parts && !parts.isEmpty() && parts.stream().allMatch(com.jarvis.common.ai.ModelMessage.class::isInstance))

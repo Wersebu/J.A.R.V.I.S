@@ -29,6 +29,36 @@ class CompanionSocketTest {
             }finally{socket.close();}
         }
     }
+    @Test void reconnectDuringGroupWorkReplaysOneFinalAnswerAfterOneWorkerCancellation()throws Exception{
+        var chat=mock(ChatService.class);var entered=new java.util.concurrent.CountDownLatch(2);var release=new java.util.concurrent.CountDownLatch(1);
+        when(chat.chat(any())).thenAnswer(i->{entered.countDown();release.await();return new ChatResponse("Verified available outcome");});
+        var mapper=new ObjectMapper().findAndRegisterModules();var store=new com.jarvis.common.companion.InMemoryCompanionStore();
+        try(var tasks=new CompanionTasks(chat,2)){
+            tasks.configureHistory(store,mapper,new com.jarvis.tools.taskplan.DynamicPlanService(store,mapper),30);
+            var delivery=mock(TaskResultDelivery.class);when(delivery.deliver(anyString(),anyString(),anyString(),anyString(),any())).thenReturn(TaskResultDelivery.Status.DELIVERED);
+            when(delivery.synthesize(anyString(),anyString(),anyString(),any())).thenReturn("Available result; other part cancelled.");org.springframework.test.util.ReflectionTestUtils.setField(tasks,"resultDelivery",delivery);
+            var root=tasks.submitOrchestration("alice","conversation","original-request","Two goals",List.of(new com.jarvis.common.companion.AutonomousOrchestration.Agent("a","One","first",List.of(),List.of()),new com.jarvis.common.companion.AutonomousOrchestration.Agent("b","Two","second",List.of(),List.of())),Set.of());
+            assertTrue(entered.await(2,java.util.concurrent.TimeUnit.SECONDS));
+            var socket=new CompanionSocket(tasks,mapper);try{
+                var before=new java.util.concurrent.CopyOnWriteArrayList<JsonNode>();var first=session("first",mapper,before);socket.afterConnectionEstablished(first);socket.handleTextMessage(first,new TextMessage("{\"type\":\"state.sync\"}"));
+                long cursor=before.getLast().path("payload").path("latestSequence").asLong();socket.afterConnectionClosed(first,CloseStatus.NORMAL);
+                var after=new java.util.concurrent.CopyOnWriteArrayList<JsonNode>();var second=session("second",mapper,after);socket.afterConnectionEstablished(second);
+                socket.handleTextMessage(second,new TextMessage(mapper.writeValueAsString(Map.of("type","events.resume","afterSequence",cursor,"serverInstanceId",tasks.serverInstanceId()))));
+                String child=tasks.list("alice").stream().filter(t->!t.taskId().equals(root.taskId())).findFirst().orElseThrow().taskId();tasks.cancel("alice",child);release.countDown();
+                long end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(5);while(tasks.get("alice",root.taskId()).state().equals("RUNNING")&&System.nanoTime()<end)Thread.sleep(10);
+                assertEquals("PARTIALLY_COMPLETED",tasks.get("alice",root.taskId()).state());
+                socket.handleTextMessage(second,new TextMessage(mapper.writeValueAsString(Map.of("type","events.resume","afterSequence",cursor))));
+                var finals=after.stream().filter(f->f.path("type").asText().equals("assistant.message.created")).toList();assertFalse(finals.isEmpty());
+                assertEquals(1,finals.stream().map(f->f.path("payload").path("messageId").asText()).distinct().count());
+                assertTrue(finals.stream().allMatch(f->f.path("payload").path("conversationId").asText().equals("conversation")));
+                verify(delivery,times(1)).synthesize(anyString(),anyString(),contains("CANCELLED"),any());
+            }finally{socket.close();}
+        }finally{release.countDown();}
+    }
+    private WebSocketSession session(String id,ObjectMapper mapper,List<JsonNode> frames)throws Exception{
+        var session=mock(WebSocketSession.class);when(session.getId()).thenReturn(id);when(session.isOpen()).thenReturn(true);when(session.getAttributes()).thenReturn(Map.of("jarvis.userId","alice"));
+        doAnswer(i->{frames.add(mapper.readTree(((TextMessage)i.getArgument(0)).getPayload()));return null;}).when(session).sendMessage(any());return session;
+    }
     @Test void rejectsUnauthenticatedSocketAndControllerContext() throws Exception {
         try(var tasks=new CompanionTasks(mock(ChatService.class),1)){
             var socket=new CompanionSocket(tasks,new ObjectMapper());

@@ -767,10 +767,6 @@ public class NativeToolLoopService {
             }
             ModelResponse response;
             var agentScope=com.jarvis.common.companion.AgentScope.current();
-            if(agentScope!=null&&agentScope.tools().stream().allMatch(n->n.startsWith("web__")||n.startsWith("browser__")||n.startsWith("output__")||n.startsWith("companion__"))&&results.stream().anyMatch(r->Boolean.TRUE.equals(r.data().get("sourceUnavailable")))&&results.stream().noneMatch(r->r.success()&&!Set.of("output","companion").contains(r.tool()))){
-                String answer="Nie udało się zweryfikować danych: skonfigurowane źródło informacji jest niedostępne. Wymagane jest przywrócenie połączenia z wyszukiwarką lub przeglądarką, zgodnie ze szczegółami błędu źródła. Nie potwierdzam ceny ani historii notowań.";
-                var info=buildTerminationInfo(ToolLoopTerminationReason.MAX_FAILURES_REACHED,false,false,started,step-1,maxCalls,steps,results,answer,"Restore the unavailable information source",List.of("Source unavailable"));return new ToolCallingResult(true,answer,steps,results,info);
-            }
             if (readProgress.shouldStop()) {
                 return stopRepeatedReads(request, messages, steps, results, started, step, maxCalls);
             }

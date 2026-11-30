@@ -33,7 +33,7 @@ public class AutonomousOrchestrationStage implements PipelineStage {
         if(outcome.action().equals("DIRECT"))return next.withMetadata("semanticConversationOnly",true);
         if(outcome.action().equals("DELEGATE")){
             if(outcome.rootTaskId()==null||outcome.rootTaskId().isBlank())throw new IllegalStateException("Cannot acknowledge delegation without an admitted taskId");
-            return next.withMetadata("delegatedTaskId",outcome.rootTaskId()).withResponse(outcome.answer(),null);
+            return next.withMetadata("delegatedTaskId",outcome.rootTaskId()).withMetadata("semanticConversationOnly",true);
         }
         next=next.withMetadata("nativeSystemPrompt",context.metadata().getOrDefault("conversationSystemPrompt",context.metadata().getOrDefault("nativeSystemPrompt",context.prompt())));
         var toolContext=new java.util.LinkedHashMap<String,Object>();toolContext.put("semanticOrchestration",true);toolContext.put("executionMode",outcome.action());toolContext.put("workflowTools",outcome.tools());if(outcome.firstResponse()!=null)toolContext.put("firstModelResponse",outcome.firstResponse());

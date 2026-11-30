@@ -28,7 +28,7 @@ class AssistantResponseDeliveryTest {
         return PipelineContext.initial("conversation",request,new ChatRequest("conversation","Wyjaśnij krótko pojęcie algorytmu"),null,null)
             .withExecution(new ExecutionPlan(TaskType.CONVERSATION,1,1,false,0,0,BrainType.FAST,"model",ReasoningLevel.LOW,"test"),brain);
     }
-    @Test void directOutcomeBypassingModelStageIsPersistedThenPublishedExactlyOnce(){
+    @Test void admittedDelegationUsesMainConversationGenerationBeforeSingleCommit(){
         for(String action:List.of("DELEGATE")){
             String id=UUID.randomUUID().toString(),answer=action.equals("DIRECT")?"Siemanko!":"Przyjęto zadania. Wyniki pojawią się tutaj.";
             var frames=new ArrayList<CognitiveEvent>();var saved=new ArrayList<ConversationMessage>();var bus=new DefaultCognitiveEventBus(mock(ExecutionTracer.class));
@@ -36,7 +36,7 @@ class AssistantResponseDeliveryTest {
             var titles=mock(ConversationTitleService.class);var factory=new StaticListableBeanFactory();
             factory.addBean("orchestrator",(AutonomousOrchestration)(o,c,r,m,b)->new AutonomousOrchestration.Outcome(action,answer,"admitted-task",List.of()));
             var semantic=new AutonomousOrchestrationStage(factory.getBeanProvider(AutonomousOrchestration.class),titles);
-            var modelCalls=new AtomicInteger();var model=new PipelineStage(){public String name(){return "ModelExecutionStage";}public PipelineContext execute(PipelineContext c){modelCalls.incrementAndGet();throw new AssertionError("Semantic response must bypass generation");}};
+            var modelCalls=new AtomicInteger();var model=new PipelineStage(){public String name(){return "ModelExecutionStage";}public PipelineContext execute(PipelineContext c){modelCalls.incrementAndGet();assertEquals("admitted-task",c.metadata().get("delegatedTaskId"));assertTrue((Boolean)c.metadata().get("semanticConversationOnly"));assertEquals("",c.response());return c.withResponse(answer,null);}};
             var validation=validation(bus,memory,titles);
             var executor=new CognitivePipelineExecutor(List.of(semantic,model,validation),bus,mock(PipelineDebugService.class));
             CurrentUserContext.runAs("owner",()->{
@@ -44,7 +44,7 @@ class AssistantResponseDeliveryTest {
                 try {var result=executor.execute(context(id));assertEquals(answer,result.response());assertTrue((Boolean)result.metadata().get("answerPublished"));}
                 finally {bus.finishRequest();}
             });
-            assertEquals(0,modelCalls.get());assertEquals(1,saved.size());
+            assertEquals(1,modelCalls.get());assertEquals(1,saved.size());
             assertEquals(answer,frames.stream().filter(e->e.event()==CognitiveEventType.ANSWER_TOKEN).map(e->e.metadata().get("text").toString()).collect(java.util.stream.Collectors.joining()));
             assertEquals(1,frames.stream().filter(e->e.event()==CognitiveEventType.ANSWER_FINISHED).count());
             frames.stream().filter(e->e.event()==CognitiveEventType.ANSWER_TOKEN).forEach(e->{assertEquals(id,e.requestId());assertEquals("conversation",e.conversationId());assertEquals(saved.getFirst().id().toString(),e.metadata().get("messageId"));});
@@ -101,6 +101,16 @@ class AssistantResponseDeliveryTest {
         try{bus.publish(CognitiveEventType.THINKING_TOKEN,"THINKING","private reasoning",null,Map.of("text","private reasoning"));assertTrue(frames.isEmpty());}finally{bus.finishRequest();}
     }
 
+    @Test void explicitlyEnabledBackendReasoningUsesSeparateChannel(){
+        var bus=new DefaultCognitiveEventBus(mock(ExecutionTracer.class));var frames=new ArrayList<CognitiveEvent>();
+        var selection=new InferenceControl.Selection("config","llamacpp","model",Map.of("reasoning","on","declaredCapabilities",List.of("REASONING")));
+        CurrentUserContext.runAs("owner",()->InferenceSelectionContext.call(selection,()->{
+            bus.startRequest("request","conversation",frames::add);try{
+                bus.publish(CognitiveEventType.THINKING_TOKEN,"THINKING","native fragment",null,Map.of("text","native fragment"));
+                assertEquals("",bus.streamedAnswer());assertEquals(CognitiveEventType.THINKING_TOKEN,frames.getFirst().event());
+            }finally{bus.finishRequest();}return null;
+        }));
+    }
     @Test void failedPersistenceCannotPublishOrFinishSuccessfully(){
         var frames=new ArrayList<CognitiveEvent>();var bus=new DefaultCognitiveEventBus(mock(ExecutionTracer.class));var memory=mock(ConversationMemoryService.class);
         doThrow(new IllegalStateException("Database unavailable")).when(memory).addMessage(anyString(),any());

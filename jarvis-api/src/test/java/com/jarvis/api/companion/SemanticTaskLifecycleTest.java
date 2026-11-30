@@ -57,6 +57,23 @@ class SemanticTaskLifecycleTest {
         }finally{release.countDown();}
     }
 
+    @Test void completedGroupSurvivesRestartAndRepeatedDeliveryTicksWithoutAnotherSynthesis()throws Exception{
+        Path file=temp.resolve("group-restart.db");String rootId;long messages;
+        var chat=mock(ChatService.class);when(chat.chat(any())).thenReturn(new ChatResponse("Verified worker result"));
+        try(var store=new SQLiteCompanionDocumentStore(true,file.toString());var tasks=engine(chat,store)){
+            var root=tasks.submitOrchestration("alice","conversation","request-id","Two independent goals",List.of(
+                new AutonomousOrchestration.Agent("a","First","first",List.of(),List.of()),
+                new AutonomousOrchestration.Agent("b","Second","second",List.of(),List.of())),Set.of());rootId=root.taskId();await(tasks,rootId);
+            tasks.processCompletions();tasks.processCompletions();
+            var delivery=(TaskResultDelivery)ReflectionTestUtils.getField(tasks,"resultDelivery");verify(delivery,times(1)).synthesize(anyString(),anyString(),anyString(),any());
+            messages=tasks.replay("alice",0).events().stream().filter(e->e.type().equals("assistant.message.created")).count();assertEquals(1,messages);
+        }
+        try(var store=new SQLiteCompanionDocumentStore(true,file.toString());var tasks=engine(mock(ChatService.class),store)){
+            tasks.processCompletions();tasks.processCompletions();assertEquals("COMPLETED",tasks.get("alice",rootId).state());
+            assertEquals(messages,tasks.replay("alice",0).events().stream().filter(e->e.type().equals("assistant.message.created")).count());
+            verifyNoInteractions((TaskResultDelivery)ReflectionTestUtils.getField(tasks,"resultDelivery"));
+        }
+    }
     @Test void durableJournalRetainsExactEventIdentitiesAcrossRestart()throws Exception{
         Path path=temp.resolve("journal.db");var chat=mock(ChatService.class);when(chat.chat(any())).thenReturn(new ChatResponse("wynik"));List<CompanionTasks.Event> original;
         try(var store=new SQLiteCompanionDocumentStore(true,path.toString());var tasks=engine(chat,store)){var t=tasks.submit("alice",new CompanionTasks.Request("work","TASK",50,30,1));long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);while(!tasks.get("alice",t.taskId()).state().equals("COMPLETED")&&System.nanoTime()<end)Thread.sleep(10);original=tasks.replay("alice",0).events();}

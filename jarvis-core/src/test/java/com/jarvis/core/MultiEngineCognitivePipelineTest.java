@@ -95,14 +95,17 @@ class MultiEngineCognitivePipelineTest {
   when(ollama.toolChat(any(),anyList(),anyList(),any())).thenReturn(new ModelResponse("invalid","",List.of(),"stop",new ModelUsage(1,1,2)));
   var result=request("Sprawdź pocztę");assertThat(result.response()).isEqualTo("Nie wykonano operacji.");assertThat(result.metadata()).containsEntry("semanticClassificationFailed",true).containsEntry("mainModelAction","FINAL_ANSWER");
  }
- @Test void llamaWithoutStructuredOutputUsesOnlyDecisionAndAnswerEnvelopes(){
+ @Test void llamaWithoutStructuredOutputStreamsPlainAnswerWithoutSyntheticTool(){
   when(manager.selection()).thenReturn(new InferenceControl.Selection("native","llamacpp","vision.gguf",Map.of("contextSize",24576,"parallelSlots",3,"declaredCapabilities",List.of("TOOLS","REASONING"))));
   doAnswer(i->{List<NativeToolDefinition> offered=i.getArgument(2);assertThat(offered).hasSize(1);String name=offered.getFirst().name();
    if(name.equals("conversation__title"))return new ModelResponse("Powitanie","",List.of(),"stop",new ModelUsage(1,1,2));
    Map<String,Object> args=name.equals("orchestration__decide")?Map.of("action","DIRECT","answer","","families",List.of(),"deliverables",List.of()):Map.of("answer","Cześć, jestem J.A.R.V.I.S.");
    assertThat(name).isIn("orchestration__decide","conversation__answer");return new ModelResponse("","",List.of(new ModelToolCall("envelope",name,args)),"tool_calls",new ModelUsage(20,10,30));
   }).when(llama).toolChat(any(),anyList(),anyList(),any());
-  assertThat(request("Cześć").response()).isEqualTo("Cześć, jestem J.A.R.V.I.S.");verify(llama,times(1)).toolChat(any(),anyList(),argThat(t->t.size()==1&&Set.of("orchestration__decide","conversation__answer").contains(t.getFirst().name())),any());verify(llama,never()).streamChat(any(),anyList(),anyList(),anyMap(),any(),any());
+  doAnswer(i->{assertThat((List<?>)i.getArgument(2)).isEmpty();assertThat((Map<?,?>)i.getArgument(3)).isEmpty();Consumer<ModelStreamEvent> sink=i.getArgument(5);
+   sink.accept(ModelStreamEvent.content("Cze\u015b\u0107, "));sink.accept(ModelStreamEvent.content("jestem J.A.R.V.I.S."));return new ModelResponse("Cze\u015b\u0107, jestem J.A.R.V.I.S.","",List.of(),"stop",new ModelUsage(20,10,30));
+  }).when(llama).streamChat(any(),anyList(),anyList(),anyMap(),any(),any());
+  assertThat(request("Cze\u015b\u0107").response()).isEqualTo("Cze\u015b\u0107, jestem J.A.R.V.I.S.");verify(llama,never()).toolChat(any(),anyList(),argThat(t->t.stream().anyMatch(d->d.name().equals("conversation__answer"))),any());verify(llama).streamChat(any(),anyList(),eq(List.of()),eq(Map.of()),any(),any());
  }
  @Test void taskExecutionUsesPinnedActiveEngine(){
   var selected=new InferenceControl.Selection("task-config","llamacpp","vision.gguf",Map.of());when(manager.selection()).thenReturn(selected);

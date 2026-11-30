@@ -47,7 +47,7 @@ class InformationContextPipelineTest extends MultiEngineCognitivePipelineTest {
 
     Map<String,Object> schema=i.getArgument(3);
     boolean routing=((Map<?,?>)schema.getOrDefault("properties",Map.of())).containsKey("deliverables");
-    String body=routing?json.writeValueAsString(Map.of("action","TOOLS","answer","","families",families,"operations",firstCalls.stream().map(ModelToolCall::name).toList())):json.writeValueAsString(Map.of("action","DIRECT","answer",answer(caseId)));
+    String body=routing?json.writeValueAsString(Map.of("action","TOOLS","answer","","families",families,"operations",firstCalls.stream().map(ModelToolCall::name).toList())):json.writeValueAsString(Map.of("action","DIRECT","answer",messages.stream().anyMatch(m->m.content().contains("has actually accepted"))?"Sprawdzam to. Wroce z wynikiem.":answer(caseId)));
     ((java.util.function.Consumer<ModelStreamEvent>)i.getArgument(5)).accept(ModelStreamEvent.content(body));
     return new ModelResponse(body,"",List.of(),"stop",new ModelUsage(100,20,120));
    }).when(active).streamChat(any(),anyList(),anyList(),anyMap(),any(),any());
@@ -63,10 +63,10 @@ class InformationContextPipelineTest extends MultiEngineCognitivePipelineTest {
    clearInvocations(inactive);long started=System.nanoTime();String conversation=engine+"-"+(caseId<2?"weather-followup":"information-"+caseId);
    if(caseId==7)com.jarvis.common.auth.CurrentUserContext.runAs("engine-test",()->{for(int n=0;n<40;n++)conversationMemory.addMessage(conversation,com.jarvis.common.memory.ConversationMessage.chat(conversation,"old-"+n,com.jarvis.common.memory.MessageRole.ASSISTANT,"Earlier sourced result "+n+" "+"reference data ".repeat(400),java.time.Instant.now()));});
    var result=request(queries[scenario],conversation);long ms=(System.nanoTime()-started)/1000000;
-   assertThat(result.response()).contains("Przyjęto");String task=String.valueOf(result.metadata().get("delegatedTaskId"));assertThat(task).isNotEqualTo("null");
+   assertThat(result.response()).contains("Sprawdzam");String task=String.valueOf(result.metadata().get("delegatedTaskId"));assertThat(task).isNotEqualTo("null");
    String delivery="task-group/"+tasks.info("engine-test",task).get("groupId");
    var delivered=new java.util.concurrent.atomic.AtomicBoolean();long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
-   while(!delivered.get()&&System.nanoTime()<deadline){com.jarvis.common.auth.CurrentUserContext.runAs("engine-test",()->delivered.set(conversationMemory.getMessages(conversation).stream().anyMatch(m->m.requestId().equals(delivery)&&m.content().equals(answer(caseId)))));if(!delivered.get())Thread.sleep(10);}
+   while((!delivered.get()||tasks.get("engine-test",task).state().equals("RUNNING"))&&System.nanoTime()<deadline){com.jarvis.common.auth.CurrentUserContext.runAs("engine-test",()->delivered.set(conversationMemory.getMessages(conversation).stream().anyMatch(m->m.requestId().equals(delivery)&&m.content().equals(answer(caseId)))));if(!delivered.get())Thread.sleep(10);}
    assertThat(delivered.get()).as("Result must arrive automatically in the source conversation").isTrue();
    assertThat(tasks.get("engine-test",task).state()).isEqualTo("COMPLETED");
    assertThat(tasks.get("engine-test",task).result()).isEqualTo(answer(caseId));

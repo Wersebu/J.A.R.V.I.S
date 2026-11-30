@@ -67,14 +67,15 @@ class ProductionPromptContractTest {
                 when(provider.streamChat(any(),anyList(),anyList(),anyMap(),any(),any())).thenAnswer(call->{
                     List<ModelMessage> messages=call.getArgument(1);String complete=messages.stream().map(ModelMessage::content).collect(java.util.stream.Collectors.joining("\n"));
                     assertNoLegacyWireContract(complete);
-                    assertThat(complete).contains("ACTIVE_RESPONSE_CONTRACT: visible-schema","action DIRECT").doesNotContain("conversation__answer","orchestration__decide");
-                    String json="{\"action\":\"DIRECT\",\"answer\":\"Cześć!\"}";
+                    if(structured)assertThat(complete).contains("ACTIVE_RESPONSE_CONTRACT: visible-schema","action DIRECT").doesNotContain("conversation__answer","orchestration__decide");
+                    else assertThat(complete).contains("ACTIVE_RESPONSE_CONTRACT: visible-text").doesNotContain("conversation__answer","orchestration__decide");
+                    String json=structured?"{\"action\":\"DIRECT\",\"answer\":\"Cześć!\"}":"Cześć!";
                     Consumer<ModelStreamEvent> sink=call.getArgument(5);sink.accept(ModelStreamEvent.content(json));
                     return new ModelResponse(json,"",List.of(),"stop",new ModelUsage(1,1,2));
                 });
                 var result=VisibleModelStream.conversation(provider,new Brain(BrainType.FAST,"test","model",""),List.of(ModelMessage.system(prompt),ModelMessage.user(text)),AIJobType.MAIN_MODEL,t->{},structured);
                 assertThat(result.content()).isEqualTo("Cześć!");
-                if(structured)verify(provider).streamChat(any(),anyList(),anyList(),anyMap(),any(),any());else verify(provider).toolChat(any(),anyList(),anyList(),any());
+                verify(provider).streamChat(any(),anyList(),anyList(),anyMap(),any(),any());verify(provider,never()).toolChat(any(),anyList(),anyList(),any());
             }
         }
     }

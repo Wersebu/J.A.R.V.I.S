@@ -41,5 +41,5 @@ public final class JsonAnswerStream {
         else if(Character.isLowSurrogate(c))throw new IllegalArgumentException("Unpaired surrogate");
         answer.append(c);
     }
-    private void flush(){if(action.equals("DIRECT")&&answer.length()>emitted){String text=answer.substring(emitted);emitted=answer.length();visible.accept(text);}}
+    private void flush(){if((action.equalsIgnoreCase("DIRECT")||action.equalsIgnoreCase("ANSWER"))&&answer.length()>emitted){String text=answer.substring(emitted);emitted=answer.length();visible.accept(text);}}
 }
