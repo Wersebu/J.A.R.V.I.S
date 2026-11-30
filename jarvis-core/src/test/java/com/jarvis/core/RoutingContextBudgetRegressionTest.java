@@ -34,7 +34,7 @@ class RoutingContextBudgetRegressionTest {
   var beans=new StaticListableBeanFactory();beans.addBean("orchestrator",orchestration);var stage=new AutonomousOrchestrationStage(beans.getBeanProvider(AutonomousOrchestration.class),mock(ConversationTitleService.class));
   var history=new ArrayList<ConversationMessage>();for(int i=1;i<=8;i++)history.add(new ConversationMessage(MessageRole.USER,"HEAD_"+i+"x".repeat(4000)+"TAIL_"+i,Instant.now()));
   String current="CURRENT_"+"z".repeat(4000);var context=PipelineContext.initial("c","r",new ChatRequest("c",current),null,null).withConversation(history).withPrompt("LEGACY_"+"x".repeat(40000)).withMetadata("nativeSystemPrompt","JARVIS_PERSONALITY_KEEP");
-  stage.execute(context);var selected=captured.get();assertThat(selected.mainPrompt()).isEqualTo("JARVIS_PERSONALITY_KEEP");assertThat(selected.currentMessage()).isEqualTo(current);assertThat(selected.history()).hasSize(4);assertThat(selected.history().getLast().text()).contains("HEAD_8","TAIL_8").hasSizeLessThanOrEqualTo(400);
+  stage.execute(context);var selected=captured.get();assertThat(selected.mainPrompt()).isEqualTo("JARVIS_PERSONALITY_KEEP");assertThat(selected.currentMessage()).isEqualTo(current);assertThat(selected.history()).hasSize(8);assertThat(selected.history().getLast().text()).contains("HEAD_8","TAIL_8").hasSizeLessThanOrEqualTo(400);
   assertThat(ModelContextBudget.total(List.of(ModelMessage.system(selected.mainPrompt()),ModelMessage.user(current),ModelMessage.user(selected.history().toString())),List.of())).isLessThan(3500);
  }
 }

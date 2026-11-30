@@ -5,10 +5,13 @@ import java.util.function.Consumer;
 /** Incremental JSON lexer: extracts only root action and root answer strings, across escape boundaries. */
 public final class JsonAnswerStream {
     private final Consumer<String> visible;
+    private final String discriminator;
+    private final java.util.Set<String> acceptedActions;
     private final java.util.Set<String> rootFields=new java.util.HashSet<>();
     private final StringBuilder key=new StringBuilder(),value=new StringBuilder(),answer=new StringBuilder();
     private String field="",action="";private int depth;private boolean inString,isKey,expectKey,escape;private int unicodeDigits,unicodeValue;private char pendingHigh;private int emitted;
-    public JsonAnswerStream(Consumer<String> visible){this.visible=visible;}
+    public JsonAnswerStream(Consumer<String> visible){this(visible,"action",java.util.Set.of("DIRECT","ANSWER"));}
+    public JsonAnswerStream(Consumer<String> visible,String discriminator,java.util.Set<String> acceptedActions){this.visible=visible;this.discriminator=discriminator;this.acceptedActions=java.util.Set.copyOf(acceptedActions); }
     public String answer(){return answer.toString();}
     public String action(){return action;}
     public void accept(String delta){
@@ -20,7 +23,7 @@ public final class JsonAnswerStream {
                 if(c=='\\'){escape=true;continue;}
                 if(c=='"'){
                     if(pendingHigh!=0)throw new IllegalArgumentException("Unpaired Unicode surrogate");
-                    inString=false;if(isKey){field=key.toString();if(!rootFields.add(field))throw new IllegalArgumentException("Duplicate root field");expectKey=false;}else if(depth==1&&field.equals("action")){action=value.toString();flush();}continue;
+                    inString=false;if(isKey){field=key.toString();if(!rootFields.add(field))throw new IllegalArgumentException("Duplicate root field");expectKey=false;}else if(depth==1&&field.equals(discriminator)){action=value.toString();flush();}continue;
                 }
                 decoded(c);continue;
             }
@@ -41,5 +44,5 @@ public final class JsonAnswerStream {
         else if(Character.isLowSurrogate(c))throw new IllegalArgumentException("Unpaired surrogate");
         answer.append(c);
     }
-    private void flush(){if((action.equalsIgnoreCase("DIRECT")||action.equalsIgnoreCase("ANSWER"))&&answer.length()>emitted){String text=answer.substring(emitted);emitted=answer.length();visible.accept(text);}}
+    private void flush(){if(acceptedActions.contains(action.toUpperCase(java.util.Locale.ROOT))&&answer.length()>emitted){String text=answer.substring(emitted);emitted=answer.length();visible.accept(text);}}
 }

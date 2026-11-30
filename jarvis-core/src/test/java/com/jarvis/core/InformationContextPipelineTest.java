@@ -47,7 +47,7 @@ class InformationContextPipelineTest extends MultiEngineCognitivePipelineTest {
 
     Map<String,Object> schema=i.getArgument(3);
     boolean routing=((Map<?,?>)schema.getOrDefault("properties",Map.of())).containsKey("deliverables");
-    String body=routing?json.writeValueAsString(Map.of("action","TOOLS","answer","","families",families,"operations",firstCalls.stream().map(ModelToolCall::name).toList())):json.writeValueAsString(Map.of("action","DIRECT","answer",messages.stream().anyMatch(m->m.content().contains("has actually accepted"))?"Sprawdzam to. Wroce z wynikiem.":answer(caseId)));
+    String body=routing?json.writeValueAsString(Map.of("action","TOOLS","answer","","families",families,"operations",firstCalls.stream().map(ModelToolCall::name).toList())):json.writeValueAsString(Map.of("action","DIRECT","answer",messages.stream().anyMatch(m->m.content().contains("ADMISSION RECEIPT"))?"Sprawdzam to. Wroce z wynikiem.":answer(caseId)));
     ((java.util.function.Consumer<ModelStreamEvent>)i.getArgument(5)).accept(ModelStreamEvent.content(body));
     return new ModelResponse(body,"",List.of(),"stop",new ModelUsage(100,20,120));
    }).when(active).streamChat(any(),anyList(),anyList(),anyMap(),any(),any());

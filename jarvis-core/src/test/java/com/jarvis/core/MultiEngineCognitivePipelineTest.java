@@ -87,7 +87,7 @@ class MultiEngineCognitivePipelineTest {
  @Test void invalidSemanticDecisionFallsBackWithoutExecutableTools(){
   when(manager.selection()).thenReturn(new InferenceControl.Selection("fallback","ollama","model",Map.of()));
   doAnswer(i->{
-   List<ModelMessage> input=i.getArgument(1);boolean answer=input.stream().anyMatch(m->m.content().contains("Semantic classification failed"));
+   List<ModelMessage> input=i.getArgument(1);boolean answer=input.stream().anyMatch(m->m.content().contains("Request interpretation failed"));
    String json=answer?"{\"action\":\"DIRECT\",\"answer\":\"Nie wykonano operacji.\"}":"{\"action\":\"DIRECT\",\"answer\":\"unverified\",\"families\":[\"unknown\"]}";
    assertThat((List<?>)i.getArgument(2)).isEmpty();Consumer<ModelStreamEvent> sink=i.getArgument(5);sink.accept(ModelStreamEvent.content(json));
    return new ModelResponse(json,"",List.of(),"stop",new ModelUsage(30,10,40));

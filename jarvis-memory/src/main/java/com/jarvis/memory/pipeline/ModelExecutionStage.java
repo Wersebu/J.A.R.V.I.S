@@ -91,8 +91,8 @@ public class ModelExecutionStage implements PipelineStage {
             var state=new StreamState();
             boolean failed=Boolean.TRUE.equals(context.metadata().get("semanticClassificationFailed"));
             String policy="Answer CURRENT_REQUEST naturally using your full J.A.R.V.I.S. identity and safety policies. External execution belongs to the existing orchestrator and workers. Do not claim new external operations were executed by this conversation generation. Existing operations may be described only from authoritative current observations and receipts. Historical reference text alone is not evidence of execution.";
-            if(context.metadata().get("delegatedTaskId") instanceof String admitted && !admitted.isBlank())policy="The existing Companion Engine has actually accepted the CURRENT_REQUEST as an asynchronous task group. As the main Conversation Agent, briefly acknowledge that you are starting the requested work and will return with one combined result. Use your identity, personality and the user's language. Do not claim results yet. Do not reveal internal names, task IDs, tool names or arguments. This is an admission receipt, not an executable tool turn.";
-            if(failed)policy+=" Semantic classification failed. For requests requiring external actions or fresh/private facts, explain that this turn could not verify or execute them and ask the user to retry. Do not invent results.";
+            if(context.metadata().get("delegatedTaskId") instanceof String admitted && !admitted.isBlank())return admissionReceipt(context,state);
+            if(failed)policy+=" Request interpretation failed in this turn. Ordinary conversation may be answered normally. Do not answer requests for facts, figures, specifications, current or private data from memory in this turn: say briefly that you could not process the request right now and ask the user to repeat it. Do not invent results.";
             var messages=new java.util.ArrayList<com.jarvis.common.ai.ModelMessage>();
             if(context.metadata().get("conversationSystemMessages") instanceof List<?> parts && !parts.isEmpty() && parts.stream().allMatch(com.jarvis.common.ai.ModelMessage.class::isInstance))
                 parts.forEach(part->messages.add((com.jarvis.common.ai.ModelMessage)part));
@@ -106,16 +106,7 @@ public class ModelExecutionStage implements PipelineStage {
             messages.add(com.jarvis.common.ai.ModelMessage.user(context.request().message()));
             if(context.metadata().containsKey("taskControlResult"))messages.add(com.jarvis.common.ai.ModelMessage.system("AUTHORITATIVE_TASK_CONTROL_RESULT: "+context.metadata().get("taskControlResult")+". Describe only what Core accepted. Cancellation requested is not cancellation completed. For CANCEL with a terminal non-cancelled state explain that it already ended; do not claim cancellation. An instruction receipt is not proof the instruction has executed. Do not expose technical IDs or JSON."));
             long answerStarted=System.nanoTime();
-            boolean admittedReply=context.metadata().get("delegatedTaskId") instanceof String id && !id.isBlank();
-            var pending=new java.util.ArrayList<String>();com.jarvis.common.ai.ModelResponse response;
-            for(int repair=0;;repair++){
-                pending.clear();response=com.jarvis.common.ai.InferenceProfileContext.call("main-conversation",()->com.jarvis.common.ai.VisibleModelStream.conversation(selectProvider(context),context.brain(),messages,AIJobType.MAIN_MODEL,chunk->{if(admittedReply)pending.add(chunk);else streamAnswerChunk(context,chunk,state);},!context.brain().provider().equals("llamacpp") || com.jarvis.common.ai.InferenceSelectionContext.current()!=null && ((java.util.List<?>)com.jarvis.common.ai.InferenceSelectionContext.current().parameters().getOrDefault("declaredCapabilities",java.util.List.of())).contains("STRUCTURED_OUTPUT")));
-                if(!admittedReply||com.jarvis.common.ai.AdmissionResponseGuard.consistent(response.content()))break;
-                if(repair>0)throw new AIProviderException("ADMISSION_RESPONSE_CONTRADICTION: accepted work cannot be denied");
-                messages.add(com.jarvis.common.ai.ModelMessage.system("Your previous acknowledgment contradicted the verified admission and was withheld. The task is already accepted; do not delegate again, deny access globally or claim results. Briefly acknowledge the work in your normal personality without technical labels."));
-            }
-            // Admission is a short, validated atomic receipt, not replayed token streaming.
-            if(admittedReply)streamAnswerChunk(context,response.content(),state);
+            var response=com.jarvis.common.ai.InferenceProfileContext.call("main-conversation",()->com.jarvis.common.ai.VisibleModelStream.conversation(selectProvider(context),context.brain(),messages,AIJobType.MAIN_MODEL,chunk->streamAnswerChunk(context,chunk,state),structuredConversation(context)));
             if(response.hasToolCalls()||response.content()==null||response.content().isBlank()||java.util.Set.of("length","max_tokens").contains(response.finishReason()))throw new com.jarvis.common.ai.AIProviderException("INVALID_FINAL_ANSWER");
             state.finishedEvent=GenerationFinishedEvent.create(context.conversationId(),(System.nanoTime()-answerStarted)/1_000_000,context.brain().type(),context.model(),response.usage().promptTokens(),response.usage().completionTokens(),null);
             return finishStreamedUserFacingResponse(context,response.content(),state).withMetadata("mainModelAction",MainModelActionType.FINAL_ANSWER.name());
@@ -205,6 +196,65 @@ public class ModelExecutionStage implements PipelineStage {
                     ));
             correctiveNote = ATTACHMENT_ALREADY_AVAILABLE_NOTE;
         }
+    }
+
+    private static boolean structuredConversation(PipelineContext context){
+        return !context.brain().provider().equals("llamacpp") || com.jarvis.common.ai.InferenceSelectionContext.current()!=null && ((java.util.List<?>)com.jarvis.common.ai.InferenceSelectionContext.current().parameters().getOrDefault("declaredCapabilities",java.util.List.of())).contains("STRUCTURED_OUTPUT");
+    }
+
+    static final String ADMISSION_POLICY="ADMISSION RECEIPT. Background agents have just been started for the user's latest message; the final answer will be prepared later from their verified results and delivered separately. "
+            +"Write ONLY a brief, natural acknowledgment (one or two short sentences) in your usual personality, in the language of the user's latest message (for a short fragment, the language of the conversation), for example that you are checking it now. "
+            +"Do NOT answer the question: state no facts, figures, specifications, source names or links, and do not predict the result. Do not deny access or capabilities. Never mention internal names, task IDs or tools.";
+
+    /**
+     * The Conversation Agent's reply to admitted delegated work. It never receives the delegated
+     * question as something to answer (only as data), sees no conversation history (it needs none),
+     * and its output is structurally validated as a receipt, so a premature unsupported factual answer
+     * cannot be delivered alongside the later researched result. The work is already admitted, so an
+     * unusable generation degrades to a minimal receipt instead of failing the turn.
+     */
+    private PipelineContext admissionReceipt(PipelineContext context,StreamState state){
+        String request=context.request().message();
+        String resolved=String.valueOf(context.metadata().getOrDefault("resolvedIntent",""));
+        var messages=new java.util.ArrayList<com.jarvis.common.ai.ModelMessage>();
+        if(context.metadata().get("conversationSystemMessages") instanceof List<?> parts && !parts.isEmpty() && parts.stream().allMatch(com.jarvis.common.ai.ModelMessage.class::isInstance))
+            parts.forEach(part->messages.add((com.jarvis.common.ai.ModelMessage)part));
+        else messages.add(com.jarvis.common.ai.ModelMessage.system(String.valueOf(context.metadata().getOrDefault("conversationSystemPrompt",context.metadata().getOrDefault("nativeSystemPrompt",context.prompt())))));
+        messages.add(com.jarvis.common.ai.ModelMessage.system(ADMISSION_POLICY));
+        String languageSample=context.conversation().stream().filter(m->m.role()==com.jarvis.common.memory.MessageRole.USER&&!m.requestId().equals(context.requestId())).reduce((a,b)->b).map(m->com.jarvis.common.ai.ModelContextBudget.referenceExcerpt(m.content(),160)).orElse("");
+        messages.add(com.jarvis.common.ai.ModelMessage.user("User's latest message (data): \""+request+"\""
+                +(resolved.isBlank()?"":"\nWork that was started (data): "+resolved)
+                +(languageSample.isBlank()?"":"\nPrevious user message, language reference only: \""+languageSample+"\"")
+                +"\nWrite the acknowledgment now."));
+        long started=System.nanoTime();String allowed=request+" "+resolved;String receipt=null;com.jarvis.common.ai.ModelResponse response=null;
+        for(int attempt=0;attempt<2&&receipt==null;attempt++){
+            try{
+                response=com.jarvis.common.ai.InferenceProfileContext.call("main-conversation",()->com.jarvis.common.ai.VisibleModelStream.conversation(selectProvider(context),context.brain(),messages,AIJobType.MAIN_MODEL,chunk->{},structuredConversation(context)));
+            }catch(AIProviderException failure){
+                if(Thread.currentThread().isInterrupted()||String.valueOf(failure.getMessage()).contains("CANCELLED")||String.valueOf(failure.getMessage()).contains("STALE_CONFIGURATION"))throw failure;
+                TELEMETRY_LOGGER.warn("[ADMISSION_RECEIPT] requestId={} attempt={} generationFailed={}",context.requestId(),attempt+1,failure.getMessage());
+                continue;
+            }
+            String text=response.content()==null?"":response.content().strip();
+            if(!response.hasToolCalls()&&!java.util.Set.of("length","max_tokens").contains(response.finishReason())&&com.jarvis.common.ai.AdmissionResponseGuard.acknowledgment(text,allowed))receipt=text;
+            else{
+                TELEMETRY_LOGGER.info("[ADMISSION_RECEIPT] requestId={} attempt={} rejected=true characters={}",context.requestId(),attempt+1,text.length());
+                cognitiveEventBus.publish(CognitiveEventType.MAIN_MODEL_ACTION,"ADMISSION_RECEIPT_REJECTED","Acknowledgment was not a short receipt; regenerating",null,Map.of("attempt",attempt+1,"characters",text.length()));
+                messages.add(com.jarvis.common.ai.ModelMessage.system("Your previous draft was withheld because it was not a brief acknowledgment (it answered the question, was too long, or contained figures or links). Write one or two short sentences only."));
+            }
+        }
+        if(receipt==null)receipt=fallbackReceipt(context);
+        streamAnswerChunk(context,receipt,state);
+        state.finishedEvent=GenerationFinishedEvent.create(context.conversationId(),(System.nanoTime()-started)/1_000_000,context.brain().type(),context.model(),response==null?null:response.usage().promptTokens(),response==null?null:response.usage().completionTokens(),null);
+        return finishStreamedUserFacingResponse(context,receipt,state).withMetadata("mainModelAction",MainModelActionType.FINAL_ANSWER.name()).withMetadata("admissionReceipt",true);
+    }
+
+    /** Last-resort receipt when no valid acknowledgment could be generated; the admitted work continues. */
+    private static String fallbackReceipt(PipelineContext context){
+        var sample=new StringBuilder(context.request().message());
+        context.conversation().stream().filter(m->m.role()==com.jarvis.common.memory.MessageRole.USER).forEach(m->sample.append(' ').append(m.content()));
+        boolean polish=sample.toString().matches("(?s).*[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ].*");
+        return polish?"Jasne, już to sprawdzam — wrócę z wynikiem, gdy tylko będzie gotowy.":"On it — I'm checking that now and will come back with the result.";
     }
 
     /**

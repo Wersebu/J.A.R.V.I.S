@@ -190,6 +190,11 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
     public synchronized Task submitOrchestration(String owner,String conversation,String requestId,String message,List<AutonomousOrchestration.Agent> agents,Set<String> readOnly){
         return submitOrchestration(owner,conversation,requestId,message,agents,readOnly,true);
     }
+    /** Resolved conversational objective of an admitted group, used by its aggregation step. Idempotent. */
+    public synchronized void recordRootContract(String owner,String rootTaskId,Map<String,Object> contract){
+        owned(owner,rootTaskId);
+        if(contract!=null&&!contract.isEmpty()&&history.find(owner,"deliverable-contract",rootTaskId).isEmpty())history.put(document(owner,"deliverable-contract",rootTaskId,contract));
+    }
     public synchronized Task submitOrchestration(String owner,String conversation,String requestId,String message,List<AutonomousOrchestration.Agent> agents,Set<String> readOnly,boolean allowHelpers){
         String key=submissionKey(requestId,conversation,"ROOT");
         var previous=history.find(owner,"orchestration-request",key);if(previous.isPresent())return owned(owner,previous.get().body()).task;
@@ -207,7 +212,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
                 var agent=agents.get(i);var dependencies=agent.dependsOn().stream().map(k->{var id=ids.get(k);if(id==null)throw new IllegalArgumentException("Dependency must reference an earlier agent");return id;}).toList();
                 var tools=new HashSet<>(agent.tools());tools.add("output__read");tools.add("output__grep");if(!agent.tools().isEmpty())tools.add("presentation__compose");if(!agent.tools().isEmpty())for(String operation:List.of("create","get","add_step","update_step","reorder","complete"))tools.add("taskplan__"+operation);if(allowHelpers)tools.add("companion__submit");
                 var scope=new AgentScope.Scope(t.taskId(),t.taskId(),1,tools,readOnly.containsAll(agent.tools()));
-                var child=submitInternal(owner,new Request(agent.goal(),"TASK",50,null,1,agent.name(),dependencies,conversation,requestId),conversation,requestId+"/"+agent.key(),scope,key);
+                var child=submitInternal(owner,new Request(agent.goal(),"TASK",50,null,1,agent.name(),dependencies,conversation,requestId),conversation,requestId+"/"+agent.key(),scope,key,agent.contract());
                 ids.put(agent.key(),child.taskId());if(plan!=null)steps.put(child.taskId(),plan.steps().get(i).stepId());
                 roots.put(t.taskId(),new Root(t.taskId(),key,agents.size(),steps,false));history.put(document(owner,"orchestration-root",t.taskId(),roots.get(t.taskId())));
             }
@@ -231,6 +236,9 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
         return child;
     }
     private Task submitInternal(String owner,Request request,String sourceConversation,String key,AgentScope.Scope scope,String groupOverride){
+        return submitInternal(owner,request,sourceConversation,key,scope,groupOverride,Map.of());
+    }
+    private Task submitInternal(String owner,Request request,String sourceConversation,String key,AgentScope.Scope scope,String groupOverride,Map<String,Object> contract){
         if(closed) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         if(request==null || request.message()==null || request.message().isBlank() || request.message().length()>32000
             || (request.role()!=null && !Set.of("TASK","RESEARCH").contains(request.role()))
@@ -252,6 +260,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
         e.scope=scope;
         e.submission=new Submission(request,request.name()!=null?request.name():request.message().strip().replaceAll("\\s+"," ").substring(0,Math.min(120,request.message().strip().replaceAll("\\s+"," ").length())),group,request.timeoutSeconds()==null||request.timeoutSeconds()==0?null:original.createdAt().plusSeconds(request.timeoutSeconds()),scope!=null&&tasks.containsKey(scope.rootTaskId())?tasks.get(scope.rootTaskId()).submission.languageReference():resultDelivery==null?request.message():resultDelivery.languageReference(owner,sourceConversation));
         persistSubmission(owner,e.task,dedup,e.submission,scope);
+        if(contract!=null&&!contract.isEmpty())history.put(document(owner,"deliverable-contract",e.task.taskId(),contract));
         history.put(document(owner,"task-identity",e.task.taskId(),Map.of("requestId",Objects.toString(request.parentRequestId(),e.task.taskId()),"idempotencyKey",Objects.toString(dedup,e.task.taskId()))));
         tasks.put(e.task.taskId(),e);if(plans!=null)plans.register(owner,e.task.taskId(),e.task.state());emit(e,"task.created");
         if(request.timeoutSeconds()!=null&&request.timeoutSeconds()>0)e.alarm=timer.schedule(()->expire(e),request.timeoutSeconds(),TimeUnit.SECONDS);
@@ -275,14 +284,49 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
         if(entry.submission!=null&&!entry.submission.request().dependsOn().isEmpty())synchronized(this){for(String id:entry.submission.request().dependsOn()){var dependency=owned(entry.owner,id);message+="\n\nDependency result (reference data): "+taskName(dependency)+"\n"+dependency.task.result();}}
         var initial=drainInstructions(entry.owner,entry.task.taskId());
         if(!initial.isEmpty())message+="\nAdditional user instructions:\n"+String.join("\n",initial);
+        var contract=deliverableContract(entry.owner,entry.task.taskId());
+        String objective=message;int evidenceBefore=-1;DeliverableValidator.Result previous=null;
         while(true){
             if(Thread.currentThread().isInterrupted()||System.nanoTime()>=entry.deadline)throw new IllegalStateException("Task interrupted or expired");
-            String result=chat.chat(workerRequest(entry,message)).response();
+            var request=workerRequest(entry,message);
+            String result=ResearchScope.call(DeliverableValidator.research(contract),()->chat.chat(request).response());
             synchronized(this){
-                if(entry.instructions.isEmpty()){entry.acceptingInstructions=false;return result;}
-                message="Continue the task with these additional authenticated user instructions:\n"+String.join("\n",entry.instructions);entry.instructions.clear();
+                if(!entry.instructions.isEmpty()){
+                    message="Continue the task with these additional authenticated user instructions:\n"+String.join("\n",entry.instructions);entry.instructions.clear();
+                    objective=objective+"\nAdditional user instructions were applied during execution.";
+                    continue;
+                }
+            }
+            // Execution finishing is not deliverable completion: validate against the contract and
+            // the evidence actually retrieved. Recovery continues only while it makes progress
+            // (new retrieved evidence); a stalled recovery ends as an honest partial result.
+            if(DeliverableValidator.applies(contract)){
+                var rows=com.jarvis.tools.runtime.SourceEvidenceLedger.rows(history,entry.owner,entry.task.taskId());
+                var validation=DeliverableValidator.validate(contract,entry.scope==null?Set.of():entry.scope.tools(),result,rows);
+                synchronized(this){history.put(document(entry.owner,"deliverable-validation",entry.task.taskId(),validation.wire()));}
+                LOG.info("[DELIVERABLE_VALIDATION] taskId={} status={} evidenceRows={} reasons={}",entry.task.taskId(),validation.status(),rows.size(),validation.reasons());
+                boolean progressed=rows.size()>evidenceBefore;
+                // Diminishing returns: an identical outcome after a recovery round means more rounds will not help.
+                boolean repeated=previous!=null&&previous.status()==validation.status()&&previous.reasons().equals(validation.reasons());
+                if(!validation.status().equals(DeliverableValidator.Status.VALIDATED)&&!validation.status().equals(DeliverableValidator.Status.NOT_APPLICABLE)&&!validation.guidance().isBlank()&&progressed&&!repeated){
+                    evidenceBefore=rows.size();previous=validation;
+                    executionStatus(entry,"RETRYING","DELIVERABLE_"+validation.status());
+                    executionStatus(entry,"RUNNING",null);
+                    message=objective+"\n\nCORE VALIDATION FEEDBACK (your previous deliverable was not accepted and was not shown to the user):\n"+validation.guidance()
+                        +"\nPrevious deliverable (for reference only):\n"+result.substring(0,Math.min(result.length(),2000));
+                    continue;
+                }
+                if(!validation.acceptable())throw new IncompleteTaskException(validation.status().name()+": "+String.join("; ",validation.reasons()),result);
+            }
+            synchronized(this){
+                if(!entry.instructions.isEmpty()){message="Continue the task with these additional authenticated user instructions:\n"+String.join("\n",entry.instructions);entry.instructions.clear();continue;}
+                entry.acceptingInstructions=false;
+                return result;
             }
         }
+    }
+    private Map<String,Object> deliverableContract(String owner,String taskId){
+        synchronized(this){return history.find(owner,"deliverable-contract",taskId).map(d->readMap(d.body())).orElse(Map.of());}
     }
     private ChatRequest workerRequest(Entry entry,String message){
         String conversation=entry.task.executionConversationId()==null?"companion-"+entry.task.taskId():entry.task.executionConversationId();
@@ -311,7 +355,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
     private Entry owned(String owner,String id) { Entry e=tasks.get(id); if(e==null || !e.owner.equals(owner)) throw new ResponseStatusException(HttpStatus.NOT_FOUND); return e; }
     public synchronized Task get(String owner,String id) { return owned(owner,id).task; }
     public synchronized Map<String,Object> wire(String owner,Task task){owned(owner,task.taskId());var value=mapper.convertValue(task,new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});value.putAll(info(owner,task.taskId()));if(owned(owner,task.taskId()).coordinator)value.put("role","CONVERSATION");value.put("lifecycleState",task.state());value.put("agentState",switch(task.state()){case "WAITING","QUEUED"->"PENDING";case "PARTIALLY_COMPLETED","TIMED_OUT"->"FAILED";case "CANCEL_REQUESTED","WAITING_FOR_AUTHORIZATION"->"RUNNING";default->task.state();});value.put("state",switch(task.state()){case "WAITING"->"QUEUED";case "RETRYING","WAITING_FOR_AUTHORIZATION"->"RUNNING";case "PARTIALLY_COMPLETED"->"FAILED";case "SKIPPED"->"CANCELLED";default->task.state();});return value;}
-    public synchronized Map<String,Object> info(String owner,String id){var e=owned(owner,id);var result=new LinkedHashMap<String,Object>();result.put("taskId",id);result.put("name",taskName(e));result.put("groupId",groupId(e));result.put("dependsOn",e.submission==null?List.of():e.submission.request().dependsOn());result.put("resultRef","/api/v1/companion/tasks/"+id+"/result");result.put("coordinator",e.coordinator);result.put("executionRole",e.coordinator?"COORDINATOR":"WORKER");result.put("countsAsWorker",!e.coordinator);result.put("agentId",e.coordinator?null:id);result.put("requestId",e.submission==null? id:Objects.toString(e.submission.request().parentRequestId(),id));result.put("idempotencyKey",history.find(owner,"task-identity",id).map(d->readMap(d.body()).get("idempotencyKey")).orElse(id));if(e.coordinator){result.put("rootTaskId",id);result.put("parentTaskId",null);result.put("groupState",groupState(e));var root=roots.get(id);if(root!=null){result.put("expectedAgents",root.expectedAgents());result.put("sealed",root.sealed());result.put("agentTaskIds",tasks.values().stream().filter(child->child.scope!=null&&child.scope.rootTaskId().equals(id)).map(child->child.task.taskId()).sorted().toList());String deliveryId="task-group/"+root.groupId();result.put("aggregationState",history.find(owner,"task-delivery",deliveryId).isPresent()?"DELIVERED":history.find(owner,"task-synthesis",deliveryId).isPresent()?"PREPARED":history.find(owner,"task-stream",deliveryId).isPresent()?"STREAMING":TERMINAL.contains(e.task.state())?e.task.state():"WAITING");}}if(e.scope!=null){result.put("rootTaskId",e.scope.rootTaskId());result.put("parentTaskId",e.scope.parentTaskId());result.put("tools",e.scope.tools());}history.find(owner,"agent-telemetry",id).ifPresent(d->result.put("telemetry",readMap(d.body())));result.put("attempts",history.documents(owner,"agent-telemetry-history",id+"/").stream().map(d->readMap(d.body())).toList());return result;}
+    public synchronized Map<String,Object> info(String owner,String id){var e=owned(owner,id);var result=new LinkedHashMap<String,Object>();result.put("taskId",id);result.put("name",taskName(e));result.put("groupId",groupId(e));result.put("dependsOn",e.submission==null?List.of():e.submission.request().dependsOn());result.put("resultRef","/api/v1/companion/tasks/"+id+"/result");result.put("coordinator",e.coordinator);result.put("executionRole",e.coordinator?"COORDINATOR":"WORKER");result.put("countsAsWorker",!e.coordinator);result.put("agentId",e.coordinator?null:id);result.put("requestId",e.submission==null? id:Objects.toString(e.submission.request().parentRequestId(),id));result.put("idempotencyKey",history.find(owner,"task-identity",id).map(d->readMap(d.body()).get("idempotencyKey")).orElse(id));if(e.coordinator){result.put("rootTaskId",id);result.put("parentTaskId",null);result.put("groupState",groupState(e));var root=roots.get(id);if(root!=null){result.put("expectedAgents",root.expectedAgents());result.put("sealed",root.sealed());result.put("agentTaskIds",tasks.values().stream().filter(child->child.scope!=null&&child.scope.rootTaskId().equals(id)).map(child->child.task.taskId()).sorted().toList());String deliveryId="task-group/"+root.groupId();result.put("aggregationState",history.find(owner,"task-delivery",deliveryId).isPresent()?"DELIVERED":history.find(owner,"task-synthesis",deliveryId).isPresent()?"PREPARED":history.find(owner,"task-stream",deliveryId).isPresent()?"STREAMING":TERMINAL.contains(e.task.state())?e.task.state():"WAITING");}}if(e.scope!=null){result.put("rootTaskId",e.scope.rootTaskId());result.put("parentTaskId",e.scope.parentTaskId());result.put("tools",e.scope.tools());}history.find(owner,"agent-telemetry",id).ifPresent(d->result.put("telemetry",readMap(d.body())));history.find(owner,"deliverable-validation",id).ifPresent(d->result.put("validation",readMap(d.body())));result.put("attempts",history.documents(owner,"agent-telemetry-history",id+"/").stream().map(d->readMap(d.body())).toList());return result;}
     private Map<String,Object> readMap(String json){try{return mapper.readValue(json,new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});}catch(Exception e){throw new IllegalStateException(e);}}
     public synchronized Task cancel(String owner,String id) {
         Entry e=owned(owner,id);
@@ -384,7 +428,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
         var rows=new ArrayList<Map<String,Object>>();
         for(var e:relevant){String root=e.coordinator?e.task.taskId():e.scope==null?e.task.taskId():e.scope.rootTaskId();var parent=tasks.get(root);
             if(parent!=null&&TERMINAL.contains(parent.task.state())&&!root.equals(latest))continue;
-            var row=new LinkedHashMap<String,Object>();row.put("taskId",e.task.taskId());row.put("rootTaskId",root);row.put("groupId",groupId(e));row.put("name",taskName(e));row.put("goal",e.submission==null?"":e.submission.request().message());row.put("state",e.task.state());row.put("coordinator",e.coordinator);row.put("resultAvailable",e.task.result()!=null&&!e.task.result().isBlank());row.put("error",Objects.toString(e.task.error(),""));row.put("updatedAt",e.task.updatedAt());
+            var row=new LinkedHashMap<String,Object>();row.put("taskId",e.task.taskId());row.put("rootTaskId",root);row.put("groupId",groupId(e));row.put("name",taskName(e));row.put("goal",e.submission==null?"":com.jarvis.common.ai.ModelContextBudget.referenceExcerpt(e.submission.request().message(),600));row.put("state",e.task.state());row.put("coordinator",e.coordinator);row.put("resultAvailable",e.task.result()!=null&&!e.task.result().isBlank());row.put("error",Objects.toString(e.task.error(),""));row.put("updatedAt",e.task.updatedAt());
             if(e.coordinator)row.put("groupState",groupState(e));
             if(plans!=null)plans.find(owner,e.task.taskId()).ifPresent(plan->row.put("steps",plan.steps().stream().map(step->Map.of("title",step.title(),"state",step.status())).toList()));rows.add(row);
         }
@@ -512,8 +556,17 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
                     var streamed=new StringBuilder(Objects.toString(previous.get("text"),""));var fragments=new java.util.concurrent.atomic.AtomicInteger(((Number)previous.getOrDefault("chunks",0)).intValue());var generationStarted=System.nanoTime();
                     java.util.function.Consumer<String> visible=chunk->{if(chunk==null||chunk.isEmpty())return;streamed.append(chunk);history.put(document(parent.owner,"task-stream",id,Map.of("text",streamed.toString(),"chunks",fragments.get()+1)));var payload=new LinkedHashMap<String,Object>();payload.put("messageId",TaskResultDelivery.messageId(parent.owner,parent.task.conversationId(),id).toString());payload.put("conversationId",parent.task.conversationId());payload.put("requestId",id);payload.put("taskId",root.taskId());payload.put("text",chunk);payload.put("index",fragments.incrementAndGet());payload.put("elapsedMs",(System.nanoTime()-generationStarted)/1_000_000);payload.put("persisted",false);record(parent.owner,"assistant.message.delta",root.taskId(),payload);};
                     var evidence=new StringBuilder();var outcomes=new ArrayList<Map<String,Object>>();int limit=Math.max(100,12000/Math.max(1,children.size()));
-                    for(var child:children){var item=new LinkedHashMap<String,Object>();String value=Objects.toString(child.task.result(),"");item.put("taskId",child.task.taskId());item.put("name",taskName(child));item.put("state",child.task.state());item.put("result",value.substring(0,Math.min(value.length(),limit)));item.put("truncated",value.length()>limit);item.put("error",child.task.error());item.put("recovery",recoverySummary(child));item.put("resultRef","/api/v1/companion/tasks/"+child.task.taskId()+"/result");item.put("evidence",history.documents(child.owner,"evidence",child.task.taskId()+"/").stream().map(d->readMap(d.body())).toList());outcomes.add(item);}
-                    evidence.append(mapper.writeValueAsString(Map.of("originalRequest",parent.submission.request().message(),"outcomes",outcomes,"allExpectedAgentsRegistered",children.size()>=root.expectedAgents())));
+                    for(var child:children){var item=new LinkedHashMap<String,Object>();String value=Objects.toString(child.task.result(),"");item.put("taskId",child.task.taskId());item.put("name",taskName(child));item.put("state",child.task.state());item.put("result",value.substring(0,Math.min(value.length(),limit)));item.put("truncated",value.length()>limit);item.put("error",child.task.error());item.put("recovery",recoverySummary(child));item.put("resultRef","/api/v1/companion/tasks/"+child.task.taskId()+"/result");item.put("evidence",history.documents(child.owner,"evidence",child.task.taskId()+"/").stream().map(d->readMap(d.body())).toList());
+                        item.put("validation",history.find(child.owner,"deliverable-validation",child.task.taskId()).map(d->readMap(d.body())).orElse(Map.of("status","NOT_APPLICABLE")));
+                        var sources=com.jarvis.tools.runtime.SourceEvidenceLedger.sources(com.jarvis.tools.runtime.SourceEvidenceLedger.rows(history,child.owner,child.task.taskId()));
+                        item.put("sources",sources.stream().filter(s->"PAGE_READ".equals(s.get("verification"))).findAny().isPresent()?sources.stream().filter(s->"PAGE_READ".equals(s.get("verification"))).limit(8).toList():sources.stream().limit(5).toList());
+                        outcomes.add(item);}
+                    var envelope=new LinkedHashMap<String,Object>();envelope.put("originalRequest",parent.submission.request().message());
+                    var rootContract=history.find(parent.owner,"deliverable-contract",root.taskId()).map(d->readMap(d.body())).orElse(Map.of());
+                    if(!String.valueOf(rootContract.getOrDefault("resolvedIntent","")).isBlank())envelope.put("resolvedIntent",rootContract.get("resolvedIntent"));
+                    if(rootContract.containsKey("relation"))envelope.put("relation",rootContract.get("relation"));
+                    envelope.put("outcomes",outcomes);envelope.put("allExpectedAgentsRegistered",children.size()>=root.expectedAgents());
+                    evidence.append(mapper.writeValueAsString(envelope));
                     record(parent.owner,"assistant.message.generation.started",root.taskId(),Map.of("conversationId",parent.task.conversationId(),"requestId",id,"taskId",root.taskId(),"agentId",root.taskId(),"messageId",TaskResultDelivery.messageId(parent.owner,parent.task.conversationId(),id).toString(),"role","MAIN_CONVERSATION"));
                     String synthesis;try{if(!previous.isEmpty())throw new IllegalStateException("Recovered interrupted synthesis; preserving the visible prefix instead of regenerating it");String[] generated={null};var started=Instant.now();AgentScope.run(new AgentScope.Scope(root.taskId(),root.taskId(),0,Set.of(),true),()->{try{generated[0]=resultDelivery.synthesize(parent.owner,parent.task.conversationId(),evidence.toString(),visible);}finally{history.put(document(parent.owner,"agent-telemetry",root.taskId(),Map.of("taskId",root.taskId(),"startedAt",started,"finishedAt",Instant.now(),"phase","AGGREGATION","tokens",AgentScope.measured())));}});synthesis=Objects.requireNonNull(generated[0],"Empty synthesis");if(synthesis.isBlank())throw new IllegalStateException("Empty main-agent response");}catch(Exception failure){history.put(document(parent.owner,"task-synthesis-status",id,Map.of("state","PARTIAL","reason","AGGREGATION_FAILED")));LOG.warn("Root synthesis failed; exact independent outcomes retained",failure);synthesis=streamed+partialEvidence(children);}
                     result=synthesis;

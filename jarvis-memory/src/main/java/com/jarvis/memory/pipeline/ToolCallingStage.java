@@ -115,7 +115,8 @@ public class ToolCallingStage implements PipelineStage {
         if (!imageAttachmentIds.isEmpty()) {
             LOGGER.info("[STORE_AUDIT] requestId={} attachments={}", context.requestId(), imageAttachmentIds.size());
         }
-        var nativeContext=toolContext(context,recoveredAction);
+        var nativeContext=new java.util.LinkedHashMap<String,Object>(toolContext(context,recoveredAction));
+        nativeContext.put("streamNativeFinalAnswer",com.jarvis.common.companion.TaskExecutionContext.current()==null&&com.jarvis.common.companion.AgentScope.current()==null);
         java.util.function.Supplier<ToolCallingResult> execute=()->toolCallingRuntime.execute(new ToolCallingRequest(
                 context.requestId(),
                 context.conversationId(),
@@ -508,6 +509,13 @@ public class ToolCallingStage implements PipelineStage {
      * verification before returning {@code finalAnswer=""}.
      */
     private String streamToolFinalAnswer(PipelineContext context, ToolCallingResult result) {
+            String streamed=cognitiveEventBus==null?"":cognitiveEventBus.streamedAnswer();
+            if(!streamed.isEmpty()){
+                if(!streamed.equals(result.finalAnswer())||!result.terminationInfo().completed())throw new com.jarvis.common.companion.IncompleteTaskException("NATIVE_FINAL_NOT_ACCEPTED",streamed);
+                return streamed; // The existing native generation already published these bytes.
+            }
+
+
         List<Map<String, Object>> verifiedListings = marketplaceListings(result);
         if (!verifiedListings.isEmpty()) {
             // Verified listings are strictly more trustworthy than freeform model text (price/URL
@@ -515,17 +523,6 @@ public class ToolCallingStage implements PipelineStage {
             return publishBufferedFallback(context, deterministicMarketplaceTable(result, verifiedListings), "verified-marketplace");
         }
         if (result.finalAnswer() != null && !result.finalAnswer().isBlank()) {
-            if (com.jarvis.common.companion.TaskExecutionContext.current()==null && context.brain()!=null && aiProviders.stream().anyMatch(p -> p.provider().equals(context.brain().provider()) && p.supportsStreamingChat())) {
-                var state = new ToolAnswerStreamState();
-                var response = com.jarvis.common.ai.VisibleModelStream.conversation(selectProvider(context), context.brain(),
-                        List.of(com.jarvis.common.ai.ModelMessage.system(toolFinalAnswerPrompt(context,result)),
-                                com.jarvis.common.ai.ModelMessage.user(context.request().message())), AIJobType.MAIN_MODEL,
-                        chunk -> streamToolAnswerChunk(context,chunk,state), false);
-                state.finishedEvent = GenerationFinishedEvent.create(context.conversationId(),0,context.brain().type(),context.model(),
-                        response.usage().promptTokens(),response.usage().completionTokens(),null);
-                return finishToolAnswerStream(context,state,response.content(),result.terminationInfo());
-            }
-
             // Workers and providers without streaming retain the validated native-loop answer.
             // A second tool-less turn here would give a background worker no way to act on
             // anything it realizes it still needs at that point. This also matters when a marketplace

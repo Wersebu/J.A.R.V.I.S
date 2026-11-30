@@ -23,13 +23,19 @@ public class AutonomousOrchestrationStage implements PipelineStage {
         AutonomousOrchestration.Outcome outcome;
         try { outcome=orchestrator.orchestrate(CurrentUserContext.requiredUserId(),context.conversationId(),context.requestId(),references,context.brain()); }
         catch(RuntimeException failure){
-            if(failure.getMessage()==null || !(failure.getMessage().contains("Semantic decision exhausted bounded attempts") || failure.getMessage().contains("CONTEXT_BUDGET_EXCEEDED")))throw failure;
-            if(Thread.currentThread().isInterrupted() || (failure.getMessage()!=null && (failure.getMessage().contains("STALE_CONFIGURATION") || failure.getMessage().contains("CANCELLED"))))throw failure;
-            org.slf4j.LoggerFactory.getLogger(getClass()).warn("SEMANTIC_CLASSIFICATION_FAILED stage={} engine={} model={} code={} fallback=conversation-only",name(),context.brain().provider(),context.brain().model(),failure.getMessage()!=null&&failure.getMessage().contains("CONTEXT_BUDGET_EXCEEDED")?"CONTEXT_BUDGET_EXCEEDED":"INVALID_SEMANTIC_DECISION");
-            return context.withMetadata("semanticConversationOnly",true).withMetadata("semanticClassificationFailed",true);
+            String message=String.valueOf(failure.getMessage());
+            if(Thread.currentThread().isInterrupted() || message.contains("STALE_CONFIGURATION") || message.contains("CANCELLED"))throw failure;
+            // Any routing/admission defect (invalid decision after repair, rejected deliverable scope,
+            // admission pressure) degrades to an honest conversation-only turn that must not answer
+            // factual questions from memory, instead of a generic "Cognitive pipeline failed".
+            String code=message.contains("CONTEXT_BUDGET_EXCEEDED")?"CONTEXT_BUDGET_EXCEEDED":message.contains("Semantic decision exhausted bounded attempts")?"INVALID_SEMANTIC_DECISION"
+                :failure.getClass().getSimpleName().equals("ResponseStatusException")&&message.contains("429")?"ADMISSION_UNAVAILABLE":"ORCHESTRATION_FAILED";
+            Throwable cause=failure.getCause()==null?failure:failure.getCause();
+            org.slf4j.LoggerFactory.getLogger(getClass()).warn("SEMANTIC_CLASSIFICATION_FAILED stage={} engine={} model={} code={} cause={}: {} fallback=conversation-only",name(),context.brain().provider(),context.brain().model(),code,cause.getClass().getSimpleName(),cause.getMessage(),failure);
+            return context.withMetadata("semanticConversationOnly",true).withMetadata("semanticClassificationFailed",true).withMetadata("semanticFailureCode",code);
         }
         if(outcome.action().equals("LEGACY"))return context;
-        var next=context.withMetadata("companionState",orchestrator.conversationState(CurrentUserContext.requiredUserId(),context.conversationId())).withMetadata("orchestrationReferences",references).withMetadata("semanticOrchestration",true).withMetadata("orchestrationAction",outcome.action());
+        var next=context.withMetadata("companionState",orchestrator.conversationState(CurrentUserContext.requiredUserId(),context.conversationId())).withMetadata("orchestrationReferences",references).withMetadata("semanticOrchestration",true).withMetadata("orchestrationAction",outcome.action()).withMetadata("resolvedIntent",outcome.resolvedIntent());
         if(outcome.action().equals("DIRECT"))return next.withMetadata("semanticConversationOnly",true);
         if(outcome.action().equals("CONTROL"))return next.withMetadata("taskControlResult",outcome.answer()).withMetadata("semanticConversationOnly",true);
         if(outcome.action().equals("DELEGATE")){
@@ -38,15 +44,19 @@ public class AutonomousOrchestrationStage implements PipelineStage {
         }
         next=next.withMetadata("nativeSystemPrompt",context.metadata().getOrDefault("conversationSystemPrompt",context.metadata().getOrDefault("nativeSystemPrompt",context.prompt())));
         var toolContext=new java.util.LinkedHashMap<String,Object>();toolContext.put("semanticOrchestration",true);toolContext.put("executionMode",outcome.action());toolContext.put("workflowTools",outcome.tools());if(outcome.firstResponse()!=null)toolContext.put("firstModelResponse",outcome.firstResponse());
-        return next.withMetadata("mainModelAction",MainModelActionType.TOOL_REQUEST.name()).withMetadata("toolGoal",context.request().message())
+        return next.withMetadata("mainModelAction",MainModelActionType.TOOL_REQUEST.name()).withMetadata("toolGoal",outcome.resolvedIntent().isBlank()?context.request().message():outcome.resolvedIntent())
             .withMetadata("toolReason","Semantic model orchestration").withMetadata("toolContext",toolContext);
     }
     private AutonomousOrchestration.Context planningContext(PipelineContext context){
         var history=new java.util.ArrayList<AutonomousOrchestration.Reference>();var results=new java.util.ArrayList<AutonomousOrchestration.Reference>();
         var recent=context.conversation();
-        for(var message:recent.subList(Math.max(0,recent.size()-4),recent.size())){
+        // Continuation chains ("the same question, but about X" -> "check online" -> "<typo fix>*") need
+        // the originating user objective, which can be several turns back. User turns are short and
+        // carry the objective; assistant prose is excerpted more tightly to keep routing input compact.
+        for(var message:recent.subList(Math.max(0,recent.size()-8),recent.size())){
             if(message.requestId().equals(context.requestId())||message.status()!=com.jarvis.common.memory.ConversationMessageStatus.FINAL)continue;
-            var reference=new AutonomousOrchestration.Reference("conversation",message.role().name(),message.requestId(),com.jarvis.common.ai.ModelContextBudget.referenceExcerpt(message.content(),400));
+            int excerpt=message.role()==com.jarvis.common.memory.MessageRole.USER?400:280;
+            var reference=new AutonomousOrchestration.Reference("conversation",message.role().name(),message.requestId(),com.jarvis.common.ai.ModelContextBudget.referenceExcerpt(message.content(),excerpt));
             if(message.requestId().startsWith("task-result/")||message.requestId().startsWith("task-group/"))results.add(reference);else history.add(reference);
         }
         String memory=context.memoryContext().context();var memories=memory.isBlank()?java.util.List.<AutonomousOrchestration.Reference>of():java.util.List.of(new AutonomousOrchestration.Reference("memory","REFERENCE","",memory.substring(0,Math.min(600,memory.length()))));

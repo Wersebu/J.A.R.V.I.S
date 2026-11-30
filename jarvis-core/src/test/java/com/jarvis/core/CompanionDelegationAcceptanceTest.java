@@ -80,7 +80,7 @@ class CompanionDelegationAcceptanceTest extends MultiEngineCognitivePipelineTest
     if(last.contains("12 C")&&last.contains("PMT-1"))text+=" Warszawa jutro 12 C, https://weather.example.org/warsaw";
     if(last.contains("USD 4.2"))text+=" USD 4.2 PLN, EUR 4.6 PLN (NBP reference).";
     if(messages.stream().anyMatch(m->m.content().startsWith("AUTHORITATIVE_TASK_CONTROL_RESULT")))text="Pracuje nad przyjetymi zadaniami. Wyniki przekaze po zakonczeniu.";
-    if(messages.stream().anyMatch(m->m.content().contains("has actually accepted")))text=ackDenied.compareAndSet(false,true)?"Nie mam dost\u0119pu do Gmaila, kurs\u00f3w ani pogody.":"Sprawdzam to dla Ciebie. Wr\u00f3c\u0119 z wynikiem.";
+    if(messages.stream().anyMatch(m->m.content().contains("ADMISSION RECEIPT")))text=ackDenied.compareAndSet(false,true)?"Nie mam dost\u0119pu do Gmaila, kurs\u00f3w ani pogody.":"Sprawdzam to dla Ciebie. Wr\u00f3c\u0119 z wynikiem.";
     answer=schema.isEmpty()?text:json.writeValueAsString(Map.of("action","DIRECT","answer",text));}
    ((Consumer<ModelStreamEvent>)i.getArgument(5)).accept(ModelStreamEvent.content(answer));
    return new ModelResponse(answer,"",List.of(),"stop",new ModelUsage(100,20,120));

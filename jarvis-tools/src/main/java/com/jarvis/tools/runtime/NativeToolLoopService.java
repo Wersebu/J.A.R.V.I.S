@@ -642,6 +642,11 @@ public class NativeToolLoopService {
                     """.formatted(request.conversationContext())));
         }
         messages.add(ModelMessage.system(goalContractStatusBlock(agentState.goalContract())));
+        // Workers receive it only for contract-declared research; the interactive loop whenever web search is offered.
+        if (ResearchProtocol.applies(definitions) && (com.jarvis.common.companion.AgentScope.current() == null || com.jarvis.common.companion.ResearchScope.active())) {
+            messages.add(ModelMessage.system(ResearchProtocol.instructions(
+                    definitions.stream().anyMatch(d -> ResearchProtocol.READ.equals(d.name())))));
+        }
         if (SpotifyPlaybackPolicy.applies(request)) {
             LOGGER.info("[SPOTIFY_WORKFLOW_DISCOVERY] requestId={} findWorkflowAvailable={} readWorkflowAvailable={}",
                     request.requestId(), definitions.stream().anyMatch(d -> d.name().equals("knowledge__find_workflow")),
@@ -725,8 +730,12 @@ public class NativeToolLoopService {
         LOGGER.info("[GOAL_CONTRACT_CREATED] requestId={} originalGoal=\"{}\" criteria={}",
                 request.requestId(), agentState.goalContract().originalGoal(), agentState.goalContract().completionCriteria().size());
 
+        var streamedNative=new StringBuilder();
+        boolean nativeContinuation=false;
         int infrastructureFailures=0;
         for (int step = 1; step <= maxCalls && (optionalMaxTurns <= 0 || step <= optionalMaxTurns); step++) {
+            if(!streamedNative.isEmpty()&&!nativeContinuation)throw new com.jarvis.common.companion.IncompleteTaskException("NATIVE_FINAL_REJECTED",streamedNative.toString());
+            nativeContinuation=false;
             var executionScope=com.jarvis.common.companion.AgentScope.current();
             if(executionScope!=null&&executionScope.replaySafe()&&results.stream().noneMatch(r->r.success()&&!Set.of("plan","taskplan","output","companion","presentation").contains(r.tool()))){
                 var external=definitions.stream().map(NativeToolDefinition::name).filter(n->!n.startsWith("output__")&&!n.startsWith("companion__")&&!n.startsWith("plan__")&&!n.startsWith("taskplan__")&&!n.startsWith("presentation__")).toList();
@@ -794,7 +803,22 @@ public class NativeToolLoopService {
                 var contextMetrics=new LinkedHashMap<>(com.jarvis.common.ai.ModelContextBudget.occupancy(messages,List.copyOf(offered),callBudget));
                 contextMetrics.put("modelCall",step);contextMetrics.put("cumulativeInputTokens",cumulativeInputTokens);contextMetrics.put("cumulativeOutputTokens",cumulativeOutputTokens);
                 publish(request,CognitiveEventType.EXECUTION_TRACE,"CONTEXT_OCCUPANCY","Model context budget",null,step,contextMetrics);
-                response = step==1&&request.context().get("firstModelResponse") instanceof ModelResponse first?first:selectProvider(request).toolChat(request.brain(), messages, List.copyOf(offered), AIJobType.MAIN_MODEL);
+                if(step==1&&request.context().get("firstModelResponse") instanceof ModelResponse first)response=first;
+                else {
+                    var provider=selectProvider(request);
+                    var preflight=new WorkflowCompletionContext(request.requestId(),request.conversationId(),datasetTouchedThisLoop,activeDatasetId,workflowDocumentLoaded,datasetCreationAttemptFailed,lastDatasetCreationError,request.userMessage(),toolCallCount(steps),isBootstrapOnlyEvidence(steps),"","",failedReadToolCallCount(steps));
+                    boolean live=Boolean.TRUE.equals(request.context().get("streamNativeFinalAnswer"))&&com.jarvis.common.companion.TaskExecutionContext.current()==null&&com.jarvis.common.companion.AgentScope.current()==null
+                        &&provider.supportsStreamingChat()&&!results.isEmpty()&&!hasUnfinishedPlan(request)&&marketplaceCollector==null
+                        &&results.stream().noneMatch(r->r.requiresApproval()||r.data().containsKey("marketplaceListings")||r.tool().equalsIgnoreCase("companion")||!r.success()&&schemaMapper.changesState(r.tool(),r.operation()))
+                        &&assessCompletion(request,steps,preflight).complete();
+                    if(live){
+                        int turn=step;
+                        var deltas=new NativeAnswerDeltas(chunk->{streamedNative.append(chunk);publish(request,CognitiveEventType.ANSWER_TOKEN,"TOKEN",chunk,null,turn,Map.of("text",chunk,"source","native-final-answer","persisted",false));});
+                        response=provider.streamChat(request.brain(),messages,List.copyOf(offered),Map.of(),AIJobType.MAIN_MODEL,deltas::accept);
+                        if(response.hasToolCalls()&&!streamedNative.isEmpty())throw new com.jarvis.common.companion.IncompleteTaskException("MIXED_NATIVE_FINAL_AND_TOOL_CALL",streamedNative.toString());
+                        if(!deltas.text().isEmpty())response=new ModelResponse(deltas.text(),response.thinking(),response.toolCalls(),response.finishReason(),response.usage());
+                    }else response=provider.toolChat(request.brain(),messages,List.copyOf(offered),AIJobType.MAIN_MODEL);
+                }
                 infrastructureFailures=0;
                 cumulativeInputTokens+=response.usage().promptTokens();cumulativeOutputTokens+=response.usage().completionTokens();
                 publish(request,CognitiveEventType.EXECUTION_TRACE,"MODEL_CALL_USAGE","Model call token usage",null,step,Map.of("modelCall",step,"inputTokensThisCall",response.usage().promptTokens(),"actualContextOccupancyTokens",response.usage().promptTokens(),"actualContextMeasured",response.usage().promptTokens()>0,"outputTokensThisCall",response.usage().completionTokens(),"cumulativeInputTokens",cumulativeInputTokens,"cumulativeOutputTokens",cumulativeOutputTokens,"contextOccupancyIsCumulative",false));
@@ -806,6 +830,7 @@ public class NativeToolLoopService {
                 logTerminationSummary(request, info);
                 return new ToolCallingResult(true, answer, steps, results, info);
             } catch (AIProviderException exception) {
+                if(!streamedNative.isEmpty())throw new com.jarvis.common.companion.IncompleteTaskException("NATIVE_FINAL_STREAM_INTERRUPTED",streamedNative.toString());
                 if(exception.getMessage()!=null&&exception.getMessage().contains("CONTEXT_BUDGET_EXCEEDED")){
                     if(offered.removeIf(tool->tool.name().startsWith("presentation__"))){
                         publish(request,CognitiveEventType.EXECUTION_TRACE,"OPTIONAL_PRESENTATION_DEFERRED","Optional presentation omitted to preserve executable context",null,step,Map.of("reason","PHYSICAL_CONTEXT_BUDGET"));step--;continue;
@@ -869,6 +894,7 @@ public class NativeToolLoopService {
                     messages.add(ModelMessage.assistant(response.content(),List.of()));
                     messages.add(ModelMessage.system("Continue the unfinished deliverable exactly where it stopped, in the same language. Do not repeat previous content or execute tools. Return the remaining deliverable text."));
                     offered.clear();
+                    nativeContinuation=!streamedNative.isEmpty();
                     if(step>=maxCalls)maxCalls++;
                     continue;
                 }
@@ -1647,7 +1673,8 @@ public class NativeToolLoopService {
                 LOGGER.info("[JARVIS_TOOL_DECISION] requestId={} phase=TOOL_LOOP_END toolCalls={} toolExecuted={} autoTriggered=false",
                         request.requestId(), results.size(), !results.isEmpty());
                 LOGGER.info("[AGENT_LOOP] requestId={} turn={} action=FINAL_ANSWER", request.requestId(), step);
-                return new ToolCallingResult(true, content, steps, results, finishedInfo);
+                if(!streamedNative.isEmpty()&&!streamedNative.toString().strip().equals(content))throw new com.jarvis.common.companion.IncompleteTaskException("NATIVE_FINAL_STREAM_MISMATCH",streamedNative.toString());
+                return new ToolCallingResult(true, streamedNative.isEmpty()?content:streamedNative.toString(), steps, results, finishedInfo);
             }
 
             if (!results.isEmpty()) {
