@@ -28,7 +28,7 @@ class CompanionIntelligenceOllamaLiveTest {
  @Test @Timeout(240) void current8192ModelStreamsRoutesThreeGoalsAndExecutesNativeFixture()throws Exception{
   var json=new ObjectMapper().findAndRegisterModules().disable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);var report=new LinkedHashMap<String,Object>();
   report.put("model","gpt-oss:20b");report.put("providerResultsMocked",false);report.put("physicalContext",8192);report.put("sourceBoundary","CONTROLLED_READ_ONLY_FIXTURE_NOT_GMAIL_OR_LIVE_WEATHER");report.put("admissionBoundary","MOCK_RECEIPT_FOR_ROUTER_ASSERTIONS_ONLY");report.put("passed",false);
-  Path workspace=Path.of("").toAbsolutePath();while(!Files.isDirectory(workspace.resolve("SHARED")))workspace=workspace.getParent();Path output=workspace.resolve("SHARED/validation/intelligence-real-ollama.json");
+
   try{
    var bus=mock(CognitiveEventBus.class);var config=new OllamaProperties("http://127.0.0.1:11434","gpt-oss:20b","5m",true,Set.of());
    var env=new MockEnvironment().withProperty("jarvis.inference.physical-context-window","8192");
@@ -60,7 +60,7 @@ class CompanionIntelligenceOllamaLiveTest {
     var request=new ToolCallingRequest("native-request","live-fixture","Use fixture READ once and report its actual numeric value. This is a test fixture, not live data.","Read the controlled fixture","Acceptance",Map.of("semanticOrchestration",true,"workflowTools",List.of("fixture__read")),"You are J.A.R.V.I.S. Use native tools, never print tool arguments as a final answer.",brain,com.jarvis.common.knowledge.KnowledgeMode.FAST,List.of());
     var result=loop.execute(request);assertTrue(calls.get()>0);assertTrue(result.finalAnswer().contains("42"));report.put("nativeFixtureExecutions",calls.get());report.put("passed",true);
    });
-  }finally{Files.writeString(output,json.writerWithDefaultPrettyPrinter().writeValueAsString(report)+"\n");}
+  }finally{AcceptanceReportFiles.write("intelligence-real-ollama.json",json.writerWithDefaultPrettyPrinter().writeValueAsString(report)+"\n");}
  }
  private static ToolDefinition family(String name,String description,String operation){return new ToolDefinition(name,description,List.of(new ToolOperationDefinition(operation,description,List.of(new ToolArgumentDefinition("query","string",false,"Lookup details")),false,ToolSafetyLevel.READ)));}
 }

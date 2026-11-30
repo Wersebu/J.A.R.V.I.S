@@ -48,7 +48,14 @@ class InteractiveConcurrencyTest {
                 release.countDown(); until(() -> registry.runningCount()==0);
                 var events=s.sentMessages().stream().map(m -> {try{return json.readTree(m.getPayload().toString());}catch(Exception e){throw new RuntimeException(e);}}).toList();
                 for(String request : List.of(first,second,other)) {
-                    var own=events.stream().filter(e -> request.equals(e.path("requestId").asText())).toList();
+                    var related=events.stream().filter(e -> request.equals(e.path("requestId").asText())).toList();
+                    // The cancellation can finish before its ACK is emitted. Such an ACK is a
+                    // seq=0 CONTROL frame, outside the canonical request/replay sequence.
+                    related.stream().filter(e->e.path("seq").asLong()==0).forEach(e->{
+                        assertThat(e.path("streamScope").asText()).isEqualTo("CONTROL");
+                        assertThat(e.path("type").asText()).isEqualTo("CHAT_CANCEL_ACCEPTED");
+                    });
+                    var own=related.stream().filter(e->e.path("streamScope").asText().equals("REQUEST")).toList();
                     assertThat(own).isNotEmpty();
                     long previous=0; for(var event:own) { assertThat(event.path("seq").asLong()).isGreaterThan(previous); previous=event.path("seq").asLong(); }
                 }
