@@ -54,6 +54,7 @@ public class DefaultToolManager implements ToolManager {
         }
     }
 
+    @Autowired(required=false) private com.jarvis.tools.runtime.ResponsePresentationService presentations;
     private static final Logger LOGGER = LoggerFactory.getLogger(DefaultToolManager.class);
 
     private final Map<String, JarvisTool> staticTools;
@@ -130,12 +131,13 @@ public class DefaultToolManager implements ToolManager {
             throw failure;
         }
         agentEvent(companionOwner,companionTask,result.success()?"agent.tool.completed":"agent.tool.failed",request,Map.of("durationMs",(System.nanoTime()-started)/1_000_000,"success",result.success(),"errorCode",result.errorCode()==null?"":result.errorCode()));
-        if(companionTask!=null&&companionPlans!=null&&!Set.of("plan","taskplan").contains(normalize(request.toolName()))) {
+        if(companionTask!=null&&companionPlans!=null&&!Set.of("plan","taskplan","presentation").contains(normalize(request.toolName()))) {
             boolean success=result.success()&&!result.requiresApproval()&&!Boolean.parseBoolean(String.valueOf(result.data().get("running")))&&!Boolean.parseBoolean(String.valueOf(result.data().get("pending")));
             String status=String.valueOf(result.data().getOrDefault("status","")).toUpperCase(Locale.ROOT);if(Set.of("RUNNING","PENDING","QUEUED","IN_PROGRESS","FAILED","ERROR","CANCELLED").contains(status))success=false;
             Object exit=result.data().getOrDefault("exitCode",result.data().get("exit_code"));if(exit!=null){try{if(Long.parseLong(exit.toString())!=0)success=false;}catch(NumberFormatException e){success=false;}}
             try{var evidence=companionPlans.recordEvidence(companionOwner,companionTask,request.toolName(),request.operation(),success);var data=new LinkedHashMap<String,Object>(result.data());data.put("executionEvidenceRef",evidence.evidenceRef());result=new ToolResult(result.success(),result.tool(),result.operation(),result.requestId(),result.conversationId(),result.changed(),result.targetNodeIds(),result.message(),data,result.errorCode(),result.errorMessage(),result.requiresApproval(),result.draftId());}catch(IllegalArgumentException ignored){/* Cancellation won the race; do not fabricate completion evidence. */}
         }
+        if(presentations!=null&&companionTask!=null)try{presentations.retain(companionOwner,companionTask,result);}catch(RuntimeException optionalFailure){LOGGER.warn("Optional presentation evidence unavailable; tool result retained",optionalFailure);}
         return new ToolResult(
                 result.success(),
                 result.tool().isBlank() ? request.toolName() : result.tool(),

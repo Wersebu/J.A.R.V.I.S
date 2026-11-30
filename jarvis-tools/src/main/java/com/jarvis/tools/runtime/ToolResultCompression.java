@@ -12,19 +12,22 @@ public final class ToolResultCompression {
   if(ModelContextBudget.tokens(raw)<=tokens)return raw;
   if(store==null)throw new com.jarvis.common.ai.AIProviderException("CONTEXT_BUDGET_EXCEEDED: output store unavailable");
   JsonNode original;try{original=JSON.readTree(raw);}catch(Exception e){original=TextNode.valueOf(raw);}
-  JsonNode receipt=original==null?null:original.path("executionEvidenceRef");
-  if(receipt==null||!receipt.isTextual())receipt=original==null?null:original.path("data").path("executionEvidenceRef");
-  String executionEvidenceRef=receipt!=null&&receipt.isTextual()?receipt.asText():"";
-  String existing=original==null?"":original.path("_shortened").path("outputId").asText("");
+  JsonNode envelope=original;if(envelope!=null&&envelope.isArray()&&envelope.size()==1)envelope=envelope.get(0);
+  ObjectNode mandatory=JSON.createObjectNode();
+  if(envelope!=null&&envelope.isObject()){
+   for(String key:List.of("tool","operation","success","errorCode","executionEvidenceRef"))if(envelope.has(key))mandatory.set(key,envelope.get(key));
+   if(!mandatory.has("executionEvidenceRef")&&envelope.path("data").path("executionEvidenceRef").isTextual())mandatory.set("executionEvidenceRef",envelope.path("data").path("executionEvidenceRef"));
+  }
+  String existing=envelope==null?"":envelope.path("_shortened").path("outputId").asText("");
   String id=existing.isBlank()?store.put(raw):existing;
   int chars=Math.max(64,tokens);
   for(int attempt=0;attempt<14;attempt++){
-   ObjectNode result=JSON.createObjectNode();if(!executionEvidenceRef.isBlank())result.put("executionEvidenceRef",executionEvidenceRef);
+   ObjectNode result=JSON.createObjectNode();result.setAll(mandatory);
    result.putObject("_shortened").put("outputId",id).put("originalTokens",original==null?ModelContextBudget.tokens(raw):original.path("_shortened").path("originalTokens").asInt(ModelContextBudget.tokens(raw))).put("partial",true).put("readWith","output__read or output__grep");
    result.set("evidence",shrink(original,query,chars,Math.max(1,chars/180),0));
    String value=result.toString();if(ModelContextBudget.tokens(value)<=tokens)return value;chars=Math.max(8,chars*2/3);
   }
-  ObjectNode result=JSON.createObjectNode();if(!executionEvidenceRef.isBlank())result.put("executionEvidenceRef",executionEvidenceRef);result.putObject("_shortened").put("outputId",id).put("partial",true);result.put("note","Evidence archived; retrieve a specific range with output__read");
+  ObjectNode result=JSON.createObjectNode();result.setAll(mandatory);result.putObject("_shortened").put("outputId",id).put("partial",true);result.put("note","Evidence archived; retrieve a specific range with output__read");
   return result.toString();
  }
  private static JsonNode shrink(JsonNode node,String query,int chars,int items,int depth){

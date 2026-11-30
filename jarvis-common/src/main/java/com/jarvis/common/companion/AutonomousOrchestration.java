@@ -19,6 +19,7 @@ public interface AutonomousOrchestration {
     record Outcome(String action,String answer,String rootTaskId,List<String> tools,com.jarvis.common.ai.ModelResponse firstResponse) {
         public Outcome(String action,String answer,String rootTaskId,List<String> tools){this(action,answer,rootTaskId,tools,null);}
     }
+    default java.util.Map<String,Object> conversationState(String owner,String conversation){return java.util.Map.of();}
     Outcome orchestrate(String owner,String conversation,String requestId,String message,Brain brain);
     default Outcome orchestrate(String owner,String conversation,String requestId,Context context,Brain brain){return orchestrate(owner,conversation,requestId,context.currentMessage(),brain);}
 }

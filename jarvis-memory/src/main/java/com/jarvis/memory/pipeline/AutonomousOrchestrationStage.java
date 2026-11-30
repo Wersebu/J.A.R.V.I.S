@@ -29,8 +29,9 @@ public class AutonomousOrchestrationStage implements PipelineStage {
             return context.withMetadata("semanticConversationOnly",true).withMetadata("semanticClassificationFailed",true);
         }
         if(outcome.action().equals("LEGACY"))return context;
-        var next=context.withMetadata("orchestrationReferences",references).withMetadata("semanticOrchestration",true).withMetadata("orchestrationAction",outcome.action());
+        var next=context.withMetadata("companionState",orchestrator.conversationState(CurrentUserContext.requiredUserId(),context.conversationId())).withMetadata("orchestrationReferences",references).withMetadata("semanticOrchestration",true).withMetadata("orchestrationAction",outcome.action());
         if(outcome.action().equals("DIRECT"))return next.withMetadata("semanticConversationOnly",true);
+        if(outcome.action().equals("CONTROL"))return next.withMetadata("taskControlResult",outcome.answer()).withMetadata("semanticConversationOnly",true);
         if(outcome.action().equals("DELEGATE")){
             if(outcome.rootTaskId()==null||outcome.rootTaskId().isBlank())throw new IllegalStateException("Cannot acknowledge delegation without an admitted taskId");
             return next.withMetadata("delegatedTaskId",outcome.rootTaskId()).withMetadata("semanticConversationOnly",true);

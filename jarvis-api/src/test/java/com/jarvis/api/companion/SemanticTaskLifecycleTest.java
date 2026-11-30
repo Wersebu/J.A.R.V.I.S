@@ -27,6 +27,7 @@ class SemanticTaskLifecycleTest {
             await(tasks,root.taskId());
             assertEquals("COMPLETED",tasks.get("alice",root.taskId()).state());
             assertEquals(2,tasks.list("alice").size());
+            var phases=tasks.replay("alice",0).events().stream().filter(event->event.type().equals("task.group.updated")).map(event->mapper.valueToTree(event.payload()).path("groupState").asText()).toList();assertTrue(phases.containsAll(List.of("QUEUED","RUNNING","AGGREGATING","COMPLETED")),phases.toString());
         }
     }
     @Test void oneFailedWorkerDoesNotStopSiblingAndRootEndsPartialWithLegacyTerminalState()throws Exception{

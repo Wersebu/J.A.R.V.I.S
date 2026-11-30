@@ -13,6 +13,16 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class SemanticOrchestratorTest {
+    @Test void taskControlCannotCancelAWorkerFromAnotherConversation()throws Exception{
+        var engine=engine();var now=java.time.Instant.now();when(tasks.get("owner","worker")).thenReturn(new CompanionTasks.Task("worker","TASK","RUNNING",50,null,now,now,null,null,"other-conversation","execution"));
+        when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response(mapper.writeValueAsString(Map.of("action","CONTROL","currentIntent","Cancel this task","answer","","families",List.of(),"operations",List.of(),"deliverables",List.of(),"controls",List.of(Map.of("taskId","worker","operation","CANCEL","message",""))))));
+        assertThrows(IllegalStateException.class,()->engine.orchestrate("owner","conversation","request","Cancel this task",brain));verify(tasks,never()).cancel(anyString(),anyString());verify(tasks,never()).instruct(anyString(),anyString(),anyString());
+    }
+    @Test void explicitWorkerFamiliesRecoverMissingRedundantParentSelection()throws Exception{
+        var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response(mapper.writeValueAsString(Map.of("action","DELEGATE","answer","","families",List.of(),"operations",List.of(),"deliverables",List.of(Map.of("name","Currency rates","goal","Read USD and EUR rates","families",List.of("fx"),"subject","rates","requiresResearch",false))))));
+        assertEquals("DELEGATE",engine.orchestrate("owner","conversation","request","Read USD and EUR rates",brain).action());
+        var agents=org.mockito.ArgumentCaptor.forClass(List.class);verify(tasks).submitOrchestration(anyString(),anyString(),anyString(),anyString(),agents.capture(),anySet(),eq(false));assertEquals(List.of("fx__quote"),((AutonomousOrchestration.Agent)agents.getValue().getFirst()).tools());
+    }
     @Test void incompleteMultiOutputPlanCannotDropLiteralRequestedIdentifier()throws Exception{
         var decision=new ObjectMapper().readTree("{\"action\":\"TOOLS\",\"deliverables\":[{\"subject\":\"weather\"},{\"subject\":\"USD\"}]}");
         var failure=assertThrows(IllegalArgumentException.class,()->SemanticOrchestrator.validateRequestedIdentifiers("Pogoda, USD, bitcoin i CSS z sześciu miesięcy",decision));

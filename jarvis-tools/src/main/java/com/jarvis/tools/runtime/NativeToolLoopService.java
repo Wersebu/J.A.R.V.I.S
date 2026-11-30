@@ -724,8 +724,8 @@ public class NativeToolLoopService {
 
         for (int step = 1; step <= maxCalls && (optionalMaxTurns <= 0 || step <= optionalMaxTurns); step++) {
             var executionScope=com.jarvis.common.companion.AgentScope.current();
-            if(executionScope!=null&&executionScope.replaySafe()&&results.stream().noneMatch(r->r.success()&&!Set.of("plan","taskplan","output","companion").contains(r.tool()))){
-                var external=definitions.stream().map(NativeToolDefinition::name).filter(n->!n.startsWith("output__")&&!n.startsWith("companion__")&&!n.startsWith("plan__")&&!n.startsWith("taskplan__")).toList();
+            if(executionScope!=null&&executionScope.replaySafe()&&results.stream().noneMatch(r->r.success()&&!Set.of("plan","taskplan","output","companion","presentation").contains(r.tool()))){
+                var external=definitions.stream().map(NativeToolDefinition::name).filter(n->!n.startsWith("output__")&&!n.startsWith("companion__")&&!n.startsWith("plan__")&&!n.startsWith("taskplan__")&&!n.startsWith("presentation__")).toList();
                 boolean exhausted=!external.isEmpty()&&external.stream().allMatch(name->{
                     var failures=steps.stream().map(ToolRuntimeStep::result).filter(java.util.Objects::nonNull).filter(r->!r.success()&&(r.tool()+"__"+r.operation()).equalsIgnoreCase(name)).toList();
                     return failures.size()>=2||failures.stream().anyMatch(r->Set.of("INTEGRATION_UNAVAILABLE","AUTHENTICATION_REQUIRED","MISSING_CREDENTIALS").contains(r.errorCode()));
@@ -801,7 +801,11 @@ public class NativeToolLoopService {
                 logTerminationSummary(request, info);
                 return new ToolCallingResult(true, answer, steps, results, info);
             } catch (AIProviderException exception) {
-                if(exception.getMessage()!=null&&exception.getMessage().contains("CONTEXT_BUDGET_EXCEEDED"))return contextLimitedAnswer(request,messages,steps,results,started,step,maxCalls);
+                if(exception.getMessage()!=null&&exception.getMessage().contains("CONTEXT_BUDGET_EXCEEDED")){
+                    if(offered.removeIf(tool->tool.name().startsWith("presentation__"))){
+                        publish(request,CognitiveEventType.EXECUTION_TRACE,"OPTIONAL_PRESENTATION_DEFERRED","Optional presentation omitted to preserve executable context",null,step,Map.of("reason","PHYSICAL_CONTEXT_BUDGET"));step--;continue;
+                    }return contextLimitedAnswer(request,messages,steps,results,started,step,maxCalls);
+                }
 
                 if (publicWeb) {
                     String answer = "Nie udało się zakończyć weryfikacji internetowej: model nie zwrócił poprawnej odpowiedzi. Nie potwierdzam aktualnych danych.";
