@@ -363,7 +363,7 @@ class CalendarToolTest {
         ToolResult events = call("owner", "EVENTS");
         assertThat(events.success()).isTrue();
         assertThat((List<?>) events.data().get("events")).hasSize(3);
-        assertThat(events.message()).contains("Tasks could not be read");assertThat(String.valueOf(events.data().get("tasksNote"))).contains("uprawnie");
+        assertThat(events.message()).contains("Tasks could not be read");assertThat(String.valueOf(events.data().get("tasksNote"))).contains("calendar__tasks").contains("Events above are complete");assertThat(events.data().get("tasksStatus")).isEqualTo("MISSING_SCOPE");
         ToolResult tasks = call("owner", "TASKS");
         assertThat(tasks.success()).isFalse();
         assertThat(tasks.errorCode()).isEqualTo("MISSING_SCOPE");

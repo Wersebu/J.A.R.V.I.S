@@ -237,7 +237,17 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
         try {
             result.put("tasks", taskItems(listKey, openTasksIn(user, range, ""), range));
         } catch (GoogleException exception) {
-            result.put("tasksNote", exception.getMessage());
+            // This embedded read cannot trigger consent itself; say exactly what is wrong and what fixes it, so the
+            // agent requests the permission through the TASKS operation (Core-owned consent) instead of giving up.
+            result.put("tasksStatus", exception.code());
+            result.put("tasksNote", switch (exception.code()) {
+                case "MISSING_SCOPE", "AUTHORIZATION_REQUIRED", "TOKEN_EXPIRED", "DISCONNECTED" ->
+                        "Open tasks were not included: Google Tasks permission is not granted yet (" + exception.code() + "). Events above are complete. "
+                                + "If the user's request needs tasks, call calendar__tasks: Core will ask the user to grant the permission on their device and continue.";
+                case "API_DISABLED" -> "Open tasks were not included: the Google Tasks API is disabled in the Google Cloud project. "
+                        + "Granting permission will not help; the owner must enable the Tasks API. Events above are complete.";
+                default -> "Open tasks were not included (" + exception.code() + "): " + exception.getMessage() + " Events above are complete.";
+            });
         }
         return result;
     }
