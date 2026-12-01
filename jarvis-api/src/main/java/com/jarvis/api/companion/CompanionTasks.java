@@ -527,7 +527,9 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
     }
     /** Deterministic degradation: retain validated successful deliverables when synthesis fails. */
     private String partialEvidence(List<Entry> children){
-        var text=new StringBuilder("\nNie udało się przygotować pełnej odpowiedzi. Dostępne potwierdzone wyniki:\n");
+        // The header claims missing parts only when some agent really did not complete.
+        boolean complete=!children.isEmpty()&&children.stream().allMatch(c->c.task.state().equals("COMPLETED"));
+        var text=new StringBuilder(complete?"":"\nNie udało się przygotować pełnej odpowiedzi. Dostępne potwierdzone wyniki:\n");
         boolean any=false;
         for(var child:children){
             String value=Objects.toString(child.task.result(),"").strip();
@@ -535,8 +537,8 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
             text.append("\n").append(value.substring(0,Math.min(value.length(),1600))).append("\n");any=true;
         }
         if(!any)text.append("Nie uzyskano danych wystarczających do odpowiedzi.\n");
-        text.append("Pozostałe części wymagają dostępnego źródła lub ponownego sprawdzenia. Pełne wyniki są zachowane w szczegółach zadań.");
-        return text.toString();
+        if(!complete)text.append("Pozostałe części wymagają dostępnego źródła lub ponownego sprawdzenia. Pełne wyniki są zachowane w szczegółach zadań.");
+        return text.toString().strip();
     }
     private Map<String,Object> recoverySummary(Entry child){
         var recorded=history.documents(child.owner,"event","").stream().map(d->decode(d.body(),Event.class))
@@ -568,7 +570,17 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
                     envelope.put("outcomes",outcomes);envelope.put("allExpectedAgentsRegistered",children.size()>=root.expectedAgents());
                     evidence.append(mapper.writeValueAsString(envelope));
                     record(parent.owner,"assistant.message.generation.started",root.taskId(),Map.of("conversationId",parent.task.conversationId(),"requestId",id,"taskId",root.taskId(),"agentId",root.taskId(),"messageId",TaskResultDelivery.messageId(parent.owner,parent.task.conversationId(),id).toString(),"role","MAIN_CONVERSATION"));
-                    String synthesis;try{if(!previous.isEmpty())throw new IllegalStateException("Recovered interrupted synthesis; preserving the visible prefix instead of regenerating it");String[] generated={null};var started=Instant.now();AgentScope.run(new AgentScope.Scope(root.taskId(),root.taskId(),0,Set.of(),true),()->{try{generated[0]=resultDelivery.synthesize(parent.owner,parent.task.conversationId(),evidence.toString(),visible);}finally{history.put(document(parent.owner,"agent-telemetry",root.taskId(),Map.of("taskId",root.taskId(),"startedAt",started,"finishedAt",Instant.now(),"phase","AGGREGATION","tokens",AgentScope.measured())));}});synthesis=Objects.requireNonNull(generated[0],"Empty synthesis");if(synthesis.isBlank())throw new IllegalStateException("Empty main-agent response");}catch(Exception failure){history.put(document(parent.owner,"task-synthesis-status",id,Map.of("state","PARTIAL","reason","AGGREGATION_FAILED")));LOG.warn("Root synthesis failed; exact independent outcomes retained",failure);synthesis=streamed+partialEvidence(children);}
+                    String synthesis;try{if(!previous.isEmpty())throw new IllegalStateException("Recovered interrupted synthesis; preserving the visible prefix instead of regenerating it");String[] generated={null};var started=Instant.now();AgentScope.run(new AgentScope.Scope(root.taskId(),root.taskId(),0,Set.of(),true),()->{try{generated[0]=resultDelivery.synthesize(parent.owner,parent.task.conversationId(),evidence.toString(),visible);}finally{history.put(document(parent.owner,"agent-telemetry",root.taskId(),Map.of("taskId",root.taskId(),"startedAt",started,"finishedAt",Instant.now(),"phase","AGGREGATION","tokens",AgentScope.measured())));}});synthesis=Objects.requireNonNull(generated[0],"Empty synthesis");if(synthesis.isBlank())throw new IllegalStateException("Empty main-agent response");}catch(Exception failure){
+                        LOG.warn("Root synthesis failed (taskId={} cause={}: {} protocolCategory={}); {}",root.taskId(),failure.getClass().getSimpleName(),failure.getMessage(),com.jarvis.common.ai.GenerationProtocolFailure.of(failure).orElse("NONE"),streamed.isEmpty()&&previous.isEmpty()?"retrying with compact context":"exact independent outcomes retained",failure);
+                        String recovered=null;
+                        // Nothing shown yet: one compact attempt (policy + outcomes, no long prompt/history) before degrading.
+                        if(streamed.isEmpty()&&previous.isEmpty()&&!Thread.currentThread().isInterrupted())try{
+                            String[] generated={null};AgentScope.run(new AgentScope.Scope(root.taskId(),root.taskId(),0,Set.of(),true),()->generated[0]=resultDelivery.synthesize(parent.owner,parent.task.conversationId(),evidence.toString(),visible,true));
+                            if(generated[0]!=null&&!generated[0].isBlank())recovered=generated[0];
+                        }catch(Exception compactFailure){LOG.warn("Compact root synthesis failed (taskId={} cause={}: {})",root.taskId(),compactFailure.getClass().getSimpleName(),compactFailure.getMessage(),compactFailure);}
+                        if(recovered!=null)synthesis=recovered;
+                        else{history.put(document(parent.owner,"task-synthesis-status",id,Map.of("state","PARTIAL","reason","AGGREGATION_FAILED")));synthesis=streamed+partialEvidence(children);}
+                    }
                     result=synthesis;
                     history.put(new CompanionDocumentStore.Document(parent.owner,"task-synthesis",id,result,Instant.now()));
                     {

@@ -273,6 +273,28 @@ class ResearchGroundingTest {
         }
     }
 
+    @Test void failedFullSynthesisRetriesCompactlyAndNeverCallsCompleteResultsIncomplete() throws Exception {
+        // Production 2026-12-01 02:31: all three agents succeeded, yet the user read "Nie udało się przygotować pełnej odpowiedzi".
+        for (boolean compactWorks : List.of(true, false)) {
+            var store = new InMemoryCompanionStore();
+            var chat = mock(ChatService.class);
+            when(chat.chat(any())).thenReturn(new ChatResponse("Jutro w Warszawie 2 °C."));
+            try (var tasks = tasks(chat, store)) {
+                var delivery = (TaskResultDelivery) ReflectionTestUtils.getField(tasks, "resultDelivery");
+                when(delivery.synthesize(anyString(), anyString(), anyString(), any())).thenThrow(new AIProviderException("CONTEXT_BUDGET_EXCEEDED: mandatory request exceeds per-slot context"));
+                if (compactWorks) when(delivery.synthesize(anyString(), anyString(), anyString(), any(), eq(true))).thenReturn("Pogoda: jutro 2 °C.");
+                else when(delivery.synthesize(anyString(), anyString(), anyString(), any(), eq(true))).thenThrow(new AIProviderException("REASONING_ONLY_RESPONSE"));
+                var root = tasks.submitOrchestration("alice", "conversation", "weather-" + compactWorks, "pogoda",
+                        List.of(new AutonomousOrchestration.Agent("a", "weather", "Pogoda jutro w Warszawie", List.of("weather__get"), List.of())), Set.of("weather__get"), false);
+                awaitTerminal(tasks, root.taskId());
+                var text = org.mockito.ArgumentCaptor.forClass(String.class);
+                verify(delivery, timeout(5000)).deliver(eq("alice"), eq("conversation"), argThat(id -> id.startsWith("task-group/")), text.capture(), any());
+                assertFalse(text.getValue().contains("Nie udało się przygotować pełnej odpowiedzi"), text.getValue());
+                assertEquals(compactWorks ? "Pogoda: jutro 2 °C." : "Jutro w Warszawie 2 °C.", text.getValue());
+            }
+        }
+    }
+
     @Test void synthesisPolicyForbidsExecutionReportsAndUnretrievedSources() {
         String policy = TaskResultDelivery.SYNTHESIS_POLICY;
         assertFalse(policy.contains("zależności i brakujące materiały"));

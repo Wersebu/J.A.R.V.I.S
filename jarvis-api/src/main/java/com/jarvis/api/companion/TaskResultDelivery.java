@@ -81,11 +81,20 @@ public class TaskResultDelivery {
     /** Read-only main Conversation Agent continuation; full worker evidence remains in task storage. */
     public String synthesize(String owner,String conversation,String evidence){return synthesize(owner,conversation,evidence,text->{});}
     public String synthesize(String owner,String conversation,String evidence,java.util.function.Consumer<String> visible){
+        return synthesize(owner,conversation,evidence,visible,false);
+    }
+    /**
+     * @param compact use only a short identity and the synthesis policy (no long main prompt or history);
+     *        the recovery attempt when a full-context synthesis failed before anything was shown
+     */
+    public String synthesize(String owner,String conversation,String evidence,java.util.function.Consumer<String> visible,boolean compact){
         if(router==null)throw new IllegalStateException("Main Conversation Agent is not configured");
         String[] answer={""};
         CurrentUserContext.runAs(owner,()->InferencePriorityContext.runBackground(()->
             answer[0]=InferenceProfileContext.call("tool-result-processing",()->{
-                var context=mainContext(owner,conversation);var brain=context.brain();boolean structured=structuredOutput(brain);
+                var full=mainContext(owner,conversation);
+                var context=compact?new MainContext("You are J.A.R.V.I.S., the user's personal assistant. Answer in the language of the user's request: "+ModelContextBudget.referenceExcerpt(java.util.Objects.toString(full.userRequest(),""),300),full.brain(),full.userRequest()):full;
+                var brain=context.brain();boolean structured=structuredOutput(brain);
                 var provider=providers.stream().filter(p->p.provider().equals(brain.provider())).findFirst().orElseThrow();
                 var pendingJson=new StringBuilder();boolean[] decided={false},jsonCandidate={false};
                 var visibleText=new StringBuilder();

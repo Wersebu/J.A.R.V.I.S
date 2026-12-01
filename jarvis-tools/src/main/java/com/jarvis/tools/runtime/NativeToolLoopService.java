@@ -648,7 +648,7 @@ public class NativeToolLoopService {
         if(ResearchProtocol.applies(definitions)&&!dedicatedData.isEmpty()&&dedicatedData.size()<=4){
             // Folded into the goal block (no extra message overhead).
             var block=messages.removeLast();
-            messages.add(ModelMessage.system(block.content().stripTrailing()+"\nPrefer "+String.join(", ",dedicatedData)+"; web search only as fallback."));
+            messages.add(ModelMessage.system(block.content().stripTrailing()+"\nPrefer "+String.join(", ",dedicatedData)+"; web only as fallback (e.g. to check if a missing item was discontinued); never substitute."));
         }
         // Workers receive it only for contract-declared research; the interactive loop whenever web search is offered.
         if (ResearchProtocol.applies(definitions) && (com.jarvis.common.companion.AgentScope.current() == null || com.jarvis.common.companion.ResearchScope.active())) {
