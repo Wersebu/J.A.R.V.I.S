@@ -166,7 +166,10 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
         var units=groupDeliverables(route.path("deliverables"));
         boolean parallelResearch=units.isArray()&&units.size()>1&&java.util.stream.StreamSupport.stream(units.spliterator(),false).anyMatch(u->u.path("requiresResearch").asBoolean());
         boolean independentTask=mode.equals("TOOLS")&&familyNames(route.path("families")).stream().anyMatch(f->!Set.of("pc","browser","spotify").contains(f));
-        if(independentTask&&(!units.isArray()||units.isEmpty()))units=mapper.valueToTree(List.of(Map.of("name",shortText(current,120),"goal",current,"families",familyNames(route.path("families")),"requiresResearch",false,"subject","current-request")));
+        // Production 2026-12-01 23:15: "tak" / "ponów prosze" became the worker's name and whole goal; the router's resolved
+        // intent ("add Obiad u babci to Familijne and delete the duplicates") never reached the worker.
+        String resolvedGoal=route.path("currentIntent").asText("").isBlank()?current:route.path("currentIntent").asText("")+(route.path("currentIntent").asText("").contains(current)?"":"\nUser's own words: \""+current+"\"");
+        if(independentTask&&(!units.isArray()||units.isEmpty()))units=mapper.valueToTree(List.of(Map.of("name",shortText(route.path("currentIntent").asText("").isBlank()?current:route.path("currentIntent").asText(""),120),"goal",resolvedGoal,"families",familyNames(route.path("families")),"requiresResearch",false,"subject","current-request")));
         boolean scopedDeliverables=mode.equals("DELEGATE")&&units.isArray()&&!units.isEmpty()
             &&java.util.stream.StreamSupport.stream(units.spliterator(),false).allMatch(unit->!familyNames(unit.path("families")).isEmpty());
         if((mode.equals("TOOLS")||mode.equals("DELEGATE"))&&(parallelResearch||independentTask||scopedDeliverables)){
@@ -180,6 +183,9 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
                     boolean writeNeeded=WRITE_REQUEST.matcher(current).find()&&exact.stream().noneMatch(e->{int split=e.indexOf("__");var def=split<0?null:families.get(e.substring(0,split));return def!=null&&def.operations().stream().anyMatch(o->changesData(o)&&e.equals(def.name().toLowerCase(Locale.ROOT)+"__"+o.name().toLowerCase(Locale.ROOT)));});
                     boolean selected=exact.isEmpty()?!op.write()&&op.safetyLevel()==ToolSafetyLevel.READ:exact.contains(operation);
                     if(writeNeeded&&changesData(op))selected=true;
+                    // A worker that may change data also gets the family's reads: MOVE/DELETE act on an EVENTS list index.
+                    boolean familyWrite=declared.operations().stream().anyMatch(o->changesData(o)&&(exact.contains(family+"__"+o.name().toLowerCase(Locale.ROOT))||writeNeeded));
+                    if(familyWrite&&!op.write()&&op.safetyLevel()==ToolSafetyLevel.READ)selected=true;
                     if(!op.purpose().equals("INTEGRATION_SETUP")&&selected&&(!parallelResearch||!op.write()&&op.safetyLevel()==ToolSafetyLevel.READ))tools.add(operation);
                 }}
                 String goal=unit.path("goal").asText(),name=unit.path("name").asText();if(tools.isEmpty()||goal.isBlank()||name.isBlank()||name.length()>120)throw new IllegalArgumentException("Invalid independent deliverable");

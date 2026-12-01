@@ -235,4 +235,22 @@ class CalendarWriteRoutingTest {
         assertTrue(lookup.contains("calendar__create (changes data; the user approves it): Add an event") && lookup.contains("calendar__connect (account setup)"), lookup);
         assertEquals(2, sent.size(), "a lookup is not a failed attempt");
     }
+
+    /** Production 2026-12-01 23:16: the worker for "ponów prosze" got that text as its whole goal and only calendar__create. */
+    @Test
+    void continuationWorkerGetsTheResolvedIntentAndTheFamilyReads() throws Exception {
+        var engine = engine();
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenReturn(decision(Map.of("action", "TOOLS",
+                "currentIntent", "Add 'Obiad u babci Patrycji' on 26 December to the Familijne calendar and delete the duplicates", "answer", "", "relation", "CONTINUATION",
+                "families", List.of("calendar"), "operations", List.of("calendar__create"), "deliverables", List.of())));
+        when(tasks.submitOrchestration(anyString(), anyString(), anyString(), anyString(), anyList(), anySet(), anyBoolean()))
+                .thenReturn(new CompanionTasks.Task("root", "CONVERSATION", "RUNNING", 50, null, java.time.Instant.now(), java.time.Instant.now(), null, null));
+        engine.orchestrate("owner", "c", "23-16", AutonomousOrchestration.Context.current("ponów prosze"), brain);
+        @SuppressWarnings("unchecked") var agents = (org.mockito.ArgumentCaptor<List<AutonomousOrchestration.Agent>>) (Object) org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(tasks).submitOrchestration(anyString(), anyString(), anyString(), anyString(), agents.capture(), anySet(), anyBoolean());
+        var agent = agents.getValue().getFirst();
+        assertTrue(agent.name().contains("Familijne") && !agent.name().equals("ponów prosze"), agent.name());
+        assertTrue(agent.goal().contains("Familijne calendar and delete the duplicates") && agent.goal().contains("ponów prosze"), agent.goal());
+        assertTrue(agent.tools().contains("calendar__create") && agent.tools().contains("calendar__events") && !agent.tools().contains("calendar__connect"), agent.tools().toString());
+    }
 }
