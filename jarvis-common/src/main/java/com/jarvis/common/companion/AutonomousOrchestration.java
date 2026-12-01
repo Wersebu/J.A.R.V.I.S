@@ -31,6 +31,10 @@ public interface AutonomousOrchestration {
         public Outcome {resolvedIntent=resolvedIntent==null?"":resolvedIntent;}
     }
     default java.util.Map<String,Object> conversationState(String owner,String conversation){return java.util.Map.of();}
+    /** Verified group results prepared and held until the user asks for them (ask-before-delivery). */
+    default boolean hasPendingResults(String owner,String conversation){return false;}
+    /** Releases held results as the answer of the current turn; null when nothing is held. */
+    default String claimPendingResults(String owner,String conversation,String requestId){return null;}
     Outcome orchestrate(String owner,String conversation,String requestId,String message,Brain brain);
     default Outcome orchestrate(String owner,String conversation,String requestId,Context context,Brain brain){return orchestrate(owner,conversation,requestId,context.currentMessage(),brain);}
 }

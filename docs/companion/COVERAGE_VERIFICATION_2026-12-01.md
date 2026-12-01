@@ -81,3 +81,25 @@ Stosowane do: treści wyniku narzędzia/strony (2500 znaków) i list (15) w `Nat
 dowodów w syntezie (12000 znaków na grupę) i fragmentów w weryfikacji kompletności (600 na agenta).
 Przy obecnych 24576/3 nic się nie zmienia; po zwiększeniu `--ctx-size` limity rosną proporcjonalnie.
 Rzeczywista kontrola budżetu tokenów (`CONTEXT_BUDGET_EXCEEDED`) nadal chroni każde żądanie.
+
+## 8. Kursy archiwalne i atrapy (16:30)
+- NBP nadal zwraca ostatni kurs HRK (2022-12-30). `ExchangeRateTool`: `effectiveDate` starszy niż 14 dni →
+  `rateStatus=NO_LONGER_PUBLISHED`, `ageDays`, `guidance` (wartość historyczna, ustal przyczynę). Weryfikator: taka wartość
+  pokazana jako bieżąca = INVALID. Synteza: każda wartość z własną datą; zakaz wierszy-atrap („kolejne 9 … ta sama struktura”).
+
+## 9. „Zawsze pytaj” przed podaniem wyników (zasada użytkownika 2026-12-01)
+`jarvis.companion.results.ask-before-delivery` (domyślnie **true**):
+1. Po zakończeniu grupy koordynator weryfikuje i przygotowuje pełną odpowiedź **bez strumieniowania**
+   (brak `assistant.message.delta` / `generation.started|finished`), zapisuje ją jako `task-synthesis`.
+2. Do rozmowy trafia krótka oferta: `assistant.message.created` z `kind=AGGREGATE_OFFER`, `requestId=task-offer/<groupId>`,
+   np. „Wyniki są gotowe (kurs EUR, kalendarz). Pokazać je teraz?”; dokument `pending-results/<conversationId>/<rootTaskId>`.
+   `aggregationState` grupy = `PREPARED`.
+3. Odpowiedź użytkownika: krótka zgoda („tak”, „pokaż”, „ok, dawaj”) gdy ostatnia wiadomość asystenta to oferta, albo
+   jawna prośba w dowolnym momencie („pokaż wyniki”, „podaj te dane”) → `AutonomousOrchestrationStage` odbiera wyniki
+   (`claimPendingResults`) i są one **odpowiedzią tej tury** (bez ponownego generowania, bez drugiej wiadomości).
+   `aggregationState` = `DELIVERED`. Każda inna wiadomość idzie normalnym routingiem (nowe pytanie nie jest połykane).
+Logi: `RESULTS_OFFERED`, `RESULTS_RELEASED`. Testy: `AskBeforeDeliveryTest`, `ResultsRequestTest`.
+Testy akceptacyjne `jarvis-core` przypinają tryb natychmiastowy (`=false`), który nadal jest wspierany.
+
+**Windows:** `AGGREGATE_OFFER` wyświetlać jak zwykłą wiadomość asystenta (bez komponentów prezentacji); pełne wyniki
+przychodzą jako zwykła odpowiedź tury `/ws/jarvis` (streaming ANSWER_TOKEN). Panel grupy: `PREPARED` = „gotowe, czeka”.

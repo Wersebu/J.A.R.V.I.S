@@ -19,6 +19,15 @@ public class AutonomousOrchestrationStage implements PipelineStage {
         // Workspace metadata alone must not disable semantic delegation of unrelated external tasks.
         if(!context.request().attachments().isEmpty()||!context.images().isEmpty())return context;
         var orchestrator=orchestrators.getIfAvailable();if(orchestrator==null)return context;
+        // Held results (ask-before-delivery) are released when the user accepts the offer or asks for them.
+        try{
+            String owner=CurrentUserContext.requiredUserId();
+            if(orchestrator.hasPendingResults(owner,context.conversationId())&&ResultsRequest.matches(context.request().message(),lastAssistantIsOffer(context))){
+                String results=orchestrator.claimPendingResults(owner,context.conversationId(),context.requestId());
+                if(results!=null&&!results.isBlank())return context.withMetadata("semanticOrchestration",true).withMetadata("orchestrationAction","RESULTS")
+                    .withMetadata("semanticConversationOnly",true).withMetadata("pendingResultsAnswer",results).withMetadata("toolCallingHandled",true);
+            }
+        }catch(RuntimeException unavailable){org.slf4j.LoggerFactory.getLogger(getClass()).warn("PENDING_RESULTS_UNAVAILABLE cause={}",unavailable.toString());}
         var references=planningContext(context);
         AutonomousOrchestration.Outcome outcome;
         try { outcome=orchestrator.orchestrate(CurrentUserContext.requiredUserId(),context.conversationId(),context.requestId(),references,context.brain()); }
@@ -51,6 +60,11 @@ public class AutonomousOrchestrationStage implements PipelineStage {
         var toolContext=new java.util.LinkedHashMap<String,Object>();toolContext.put("semanticOrchestration",true);toolContext.put("executionMode",outcome.action());toolContext.put("workflowTools",outcome.tools());if(outcome.firstResponse()!=null)toolContext.put("firstModelResponse",outcome.firstResponse());
         return next.withMetadata("mainModelAction",MainModelActionType.TOOL_REQUEST.name()).withMetadata("toolGoal",outcome.resolvedIntent().isBlank()?context.request().message():outcome.resolvedIntent())
             .withMetadata("toolReason","Semantic model orchestration").withMetadata("toolContext",toolContext);
+    }
+    private static boolean lastAssistantIsOffer(PipelineContext context){
+        var turns=context.conversation();
+        for(int i=turns.size()-1;i>=0;i--){var turn=turns.get(i);if(turn.requestId().equals(context.requestId()))continue;if(turn.role()==com.jarvis.common.memory.MessageRole.ASSISTANT)return turn.requestId().startsWith("task-offer/");}
+        return false;
     }
     private AutonomousOrchestration.Context planningContext(PipelineContext context){
         var history=new java.util.ArrayList<AutonomousOrchestration.Reference>();var results=new java.util.ArrayList<AutonomousOrchestration.Reference>();

@@ -20,7 +20,7 @@ import static org.mockito.Mockito.*;
 
 /** All production pipeline stages and routing; deterministic provider outputs, no GPU qualification. */
 @SpringBootTest(classes=JarvisApplication.class,webEnvironment=SpringBootTest.WebEnvironment.NONE,
- properties={"knowledge.watch=false","jarvis.mcp.enabled=false","jarvis.memory.background.enabled=false",
+ properties={"knowledge.watch=false","jarvis.companion.results.ask-before-delivery=false","jarvis.mcp.enabled=false","jarvis.memory.background.enabled=false",
  "jarvis.memory.autonomous.enabled=false","jarvis.memory.dreaming.enabled=false","jarvis.companion.history.enabled=false",
  "jarvis.diagnostics.conversation-trace.enabled=false"})
 class MultiEngineCognitivePipelineTest {

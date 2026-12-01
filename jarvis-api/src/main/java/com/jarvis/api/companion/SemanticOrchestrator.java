@@ -26,6 +26,8 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
         state.put("capabilities",registry.definitions().stream().filter(f->!f.operations().isEmpty()).map(f->Map.of("family",f.name(),"operations",f.operations().size())).toList());
         if(integrations!=null)state.put("integrations",integrations.snapshot(owner));return state;
     }
+    @Override public boolean hasPendingResults(String owner,String conversation){return tasks.hasPendingResults(owner,conversation);}
+    @Override public String claimPendingResults(String owner,String conversation,String requestId){return tasks.claimPendingResults(owner,conversation,requestId);}
     @Override public Outcome orchestrate(String owner,String conversation,String requestId,String message,Brain brain){return orchestrate(owner,conversation,requestId,Context.current(message),brain);}
     @Override public Outcome orchestrate(String owner,String conversation,String requestId,Context context,Brain brain){
         if(!enabled)return new Outcome("LEGACY","",null,List.of());

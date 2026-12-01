@@ -1,0 +1,60 @@
+package com.jarvis.api.companion;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jarvis.api.service.ChatService;
+import com.jarvis.common.companion.*;
+import com.jarvis.common.dto.ChatResponse;
+import com.jarvis.tools.taskplan.DynamicPlanService;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+/** User principle 2026-12-01: when agents finish, Jarvis asks first and shows results only on request. */
+class AskBeforeDeliveryTest {
+    @Test
+    void verifiedResultsAreOfferedThenReleasedOnceAsTheRequestingTurnsAnswer() throws Exception {
+        var chat = mock(ChatService.class);
+        when(chat.chat(any())).thenAnswer(i -> new ChatResponse("RESULT_" + ((com.jarvis.common.dto.ChatRequest) i.getArgument(0)).message()));
+        var store = new InMemoryCompanionStore();
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        try (var tasks = new CompanionTasks(chat, 2)) {
+            tasks.configureHistory(store, mapper, new DynamicPlanService(store, mapper), 30);
+            tasks.askBeforeDelivery(true);
+            var delivery = mock(TaskResultDelivery.class);
+            var delivered = new ArrayList<String>();
+            when(delivery.deliver(anyString(), anyString(), anyString(), anyString(), any())).thenAnswer(i -> { delivered.add(i.getArgument(2) + "|" + i.getArgument(3)); return TaskResultDelivery.Status.DELIVERED; });
+            when(delivery.verifyCoverage(anyString(), anyString(), anyString())).thenReturn("{\"items\":[{\"item\":\"kurs EUR\",\"status\":\"COVERED\",\"reason\":\"\"},{\"item\":\"kalendarz\",\"status\":\"COVERED\",\"reason\":\"\"}],\"followUps\":[]}");
+            when(delivery.synthesize(anyString(), anyString(), anyString(), any())).thenAnswer(i -> { java.util.function.Consumer<String> visible = i.getArgument(3); visible.accept("PEŁNA ODPOWIEDŹ"); return "PEŁNA ODPOWIEDŹ"; });
+            ReflectionTestUtils.setField(tasks, "resultDelivery", delivery);
+
+            var root = tasks.submitOrchestration("alice", "conversation", "request", "podaj kurs euro i sprawdź kalendarz",
+                    List.of(new AutonomousOrchestration.Agent("fx", "Kurs", "fx", List.of(), List.of()), new AutonomousOrchestration.Agent("cal", "Kalendarz", "cal", List.of(), List.of())), Set.of());
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+            while (tasks.get("alice", root.taskId()).state().equals("RUNNING") && System.nanoTime() < deadline) Thread.sleep(10);
+
+            assertThat(tasks.get("alice", root.taskId()).state()).isEqualTo("COMPLETED");
+            assertThat(delivered).singleElement().satisfies(d -> {
+                assertThat(d).startsWith("task-offer/").contains("Wyniki są gotowe").contains("kurs EUR").contains("Pokazać je teraz?");
+                assertThat(d).doesNotContain("PEŁNA ODPOWIEDŹ");
+            });
+            var events = tasks.replay("alice", 0).events();
+            assertThat(events.stream().filter(e -> e.type().equals("assistant.message.delta"))).as("held results are never streamed").isEmpty();
+            assertThat(events.stream().filter(e -> e.type().equals("assistant.message.created")).map(e -> String.valueOf(((Map<?, ?>) e.payload()).get("kind")))).containsExactly("AGGREGATE_OFFER");
+            assertThat(String.valueOf(tasks.info("alice", root.taskId()).get("aggregationState"))).isEqualTo("PREPARED");
+
+            assertThat(tasks.hasPendingResults("alice", "conversation")).isTrue();
+            assertThat(tasks.hasPendingResults("alice", "other")).isFalse();
+            assertThat(tasks.claimPendingResults("alice", "conversation", "user-turn-2")).isEqualTo("PEŁNA ODPOWIEDŹ");
+            assertThat(tasks.hasPendingResults("alice", "conversation")).isFalse();
+            assertThat(tasks.claimPendingResults("alice", "conversation", "user-turn-3")).isNull();
+            assertThat(String.valueOf(tasks.info("alice", root.taskId()).get("aggregationState"))).isEqualTo("DELIVERED");
+            assertThat(delivered).hasSize(1);
+        }
+    }
+}
