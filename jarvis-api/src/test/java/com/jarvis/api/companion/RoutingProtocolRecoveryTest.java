@@ -218,4 +218,22 @@ class RoutingProtocolRecoveryTest {
         assertEquals("DELEGATE", engine.orchestrate("owner", "c", "hints", AutonomousOrchestration.Context.current(REQUEST), brain).action());
         assertEquals(4, calls.get());
     }
+
+    /** Production 15:45: the weather worker was rejected as ENTITY_MISMATCH for not mentioning [euro, british]. */
+    @Test
+    void derivedEntitiesComeFromTheDeliverableNotFromSiblingDeliverables() throws Exception {
+        var engine = engine();
+        var units = List.of(
+                Map.of("subject", "weather", "name", "weather_forecast_Warsaw_tomorrow", "goal", "Provide tomorrow's weather forecast for Warsaw", "families", List.of("weather"), "requiresResearch", true, "sources", "PUBLIC", "entities", List.of()),
+                Map.of("subject", "exchange", "name", "exchange_rates_EUR_GBP", "goal", "Provide current exchange rates for Euro and British Pound", "families", List.of("exchange"), "requiresResearch", true, "sources", "PUBLIC", "entities", List.of("EUR", "GBP")));
+        String decision = mapper.writeValueAsString(Map.of("currentIntent", "Provide tomorrow's weather forecast for Warsaw, the current exchange rates for the Euro and British Pound.", "relation", "NEW",
+                "action", "DELEGATE", "answer", "", "families", List.of("weather", "exchange"), "operations", List.of(), "deliverables", units));
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenReturn(new ModelResponse("", "", List.of(new ModelToolCall("1", "orchestration__decide", mapper.readValue(decision, Map.class))), "tool_calls", new ModelUsage(1, 1, 2)));
+        engine.orchestrate("owner", "c", "15-45", AutonomousOrchestration.Context.current(REQUEST), brain);
+        @SuppressWarnings("unchecked") var agents = (org.mockito.ArgumentCaptor<List<AutonomousOrchestration.Agent>>) (Object) org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(tasks).submitOrchestration(anyString(), anyString(), anyString(), anyString(), agents.capture(), anySet(), eq(false));
+        var weather = agents.getValue().stream().filter(a -> a.tools().contains("weather__forecast")).findFirst().orElseThrow();
+        String entities = String.valueOf(weather.contract().get("entities")).toLowerCase(java.util.Locale.ROOT);
+        assertFalse(entities.contains("euro") || entities.contains("british") || entities.contains("pound"), entities);
+    }
 }

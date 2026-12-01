@@ -6,6 +6,18 @@ import java.util.*;
 public final class ModelContextBudget {
  private static final ObjectMapper JSON=new ObjectMapper();
  private ModelContextBudget(){}
+ /** Slot size the fixed content limits were calibrated for (llama.cpp 24576 / 3 slots). */
+ public static final int BASELINE_SLOT_TOKENS=8192;
+ /**
+  * A content limit calibrated for an 8k slot, grown in proportion to the engine's actual per-request context.
+  * Never smaller than the baseline; the real token budget check still guards every request.
+  */
+ public static int scaled(int baseline,InferenceControl control){
+  if(control==null)return baseline;
+  try{var pinned=InferenceSelectionContext.current();var selection=pinned!=null?pinned:control.selection();if(selection==null)return baseline;
+   int slot=control.contextPerRequest(selection);return slot<=BASELINE_SLOT_TOKENS?baseline:(int)Math.min(Integer.MAX_VALUE/2,(long)baseline*slot/BASELINE_SLOT_TOKENS);}
+  catch(RuntimeException unavailable){return baseline;}
+ }
  public static String referenceExcerpt(String text,int limit){if(text.length()<=limit)return text;String marker="\n[... omitted reference ...]\n";int head=Math.max(0,(limit-marker.length())/2);int tail=Math.max(0,limit-marker.length()-head);return text.substring(0,head)+marker+text.substring(text.length()-tail);}
  public static int tokens(String text){return text==null?0:(text.getBytes(StandardCharsets.UTF_8).length+2)/3;}
  public static int serialized(Object value){try{return tokens(JSON.writeValueAsString(value));}catch(Exception e){throw new IllegalArgumentException("Cannot measure context",e);}}

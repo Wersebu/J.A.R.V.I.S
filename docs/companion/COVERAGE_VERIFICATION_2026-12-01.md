@@ -64,3 +64,20 @@ Na czas weryfikacji `aggregationState` pozostaje `WAITING`.
   nigdy nie był użyty. Naprawa: `nextMode` pomija JSON_SCHEMA bez zadeklarowanego STRUCTURED_OUTPUT, a
   `CAPABILITY_REQUIRED` jest traktowane jak awaria trybu (natychmiastowe przejście do następnego), nie jak próba treści.
 - Testy: `RoutingProtocolRecoveryTest` (+4: sekwencja 15:28, 15:31, odmowa capability, podpowiedzi nie zużywają prób).
+
+## 6. Incydent 15:45 (logi produkcyjne)
+- Kuna znów pominięta przez router; weryfikator jej nie wykrył, bo dostawał `resolvedIntent` routera („euro and GBP”)
+  i traktował go jak listę żądanych elementów. Teraz wejście nazywa go `routerInterpretation` („może pomijać elementy”),
+  a polityka każe wyliczać elementy słowo po słowie z ORIGINAL_REQUEST. `SYNTHESIS_POLICY`: `coverage` ma pierwszeństwo
+  przed `resolvedIntent`. Log `COVERAGE_VERIFIED` zawiera `verdict="element=STATUS; …"`.
+- Agent pogody pobrał dane poprawnie, ale walidacja dała `ENTITY_MISMATCH [euro, british]`: brakujące `entities` były
+  wyprowadzane z `currentIntent` CAŁEGO żądania. Teraz przy wielu deliverables — tylko z celu danego deliverable.
+- Testy: `CoverageVerificationTest.routerInterpretationIsNeverPresentedAsTheRequestedItemList`,
+  `RoutingProtocolRecoveryTest.derivedEntitiesComeFromTheDeliverableNotFromSiblingDeliverables`.
+
+## 7. Limity treści skalowane rozmiarem slotu
+`ModelContextBudget.scaled(baseline, InferenceControl)` = baseline × (kontekst na żądanie / 8192), nigdy poniżej baseline.
+Stosowane do: treści wyniku narzędzia/strony (2500 znaków) i list (15) w `NativeToolLoopService.compactData`,
+dowodów w syntezie (12000 znaków na grupę) i fragmentów w weryfikacji kompletności (600 na agenta).
+Przy obecnych 24576/3 nic się nie zmienia; po zwiększeniu `--ctx-size` limity rosną proporcjonalnie.
+Rzeczywista kontrola budżetu tokenów (`CONTEXT_BUDGET_EXCEEDED`) nadal chroni każde żądanie.

@@ -46,6 +46,14 @@ class CoverageVerificationTest {
         assertThat(goal).contains("kuny").contains("WHY").contains("replaced").contains("source");
     }
 
+    /** Production 15:45: the router's interpretation ("euro and GBP") had already dropped the kuna. */
+    @Test
+    void routerInterpretationIsNeverPresentedAsTheRequestedItemList() {
+        String input = CoverageVerifier.input(ORIGINAL, "Retrieve exchange rates for euro and GBP", List.of(outcome("exchange_rates_EUR_GBP", "COMPLETED", "EUR 4.4522, GBP 5.3342", null)));
+        assertThat(input).contains("\"ORIGINAL_REQUEST\"").contains("kuny").contains("\"routerInterpretation\"").doesNotContain("resolvedIntent");
+        assertThat(CoverageVerifier.POLICY).contains("word by word").contains("NEVER the list of what was asked");
+    }
+
     @Test
     void gapWithoutFollowUpIsStillInvestigated() {
         var report = CoverageVerifier.report("{\"items\":[{\"item\":\"HRK\",\"status\":\"MISSING\",\"reason\":\"absent\"}],\"followUps\":[]}", List.of());

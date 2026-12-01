@@ -498,7 +498,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
                     if(history.find(e.owner,"task-delivery",finalId).isEmpty()){
                         String synthesis=history.find(e.owner,"task-synthesis",finalId).map(CompanionDocumentStore.Document::body).orElse(null);
                         if(synthesis==null){
-                            StringBuilder evidence=new StringBuilder();int allowance=Math.max(80,12000/group.size());
+                            StringBuilder evidence=new StringBuilder();int allowance=Math.max(80,com.jarvis.common.ai.ModelContextBudget.scaled(12000,inferenceControl)/group.size());
                             for(var child:group){String result=Objects.toString(child.task.result(),"Brak wyniku");evidence.append(taskName(child)).append(" [").append(child.task.state()).append("] ").append(Objects.toString(child.task.error(),"")).append('\n').append(result,0,Math.min(result.length(),allowance)).append(result.length()>allowance?" [fragment; pełny materiał w załączonej treści]":"").append('\n');}
                             try{synthesis=resultDelivery.synthesize(e.owner,e.task.conversationId(),evidence.toString());}
                             catch(Exception failure){LOG.warn("Main-model synthesis unavailable; delivering all exact results",failure);synthesis="Synteza modelowa jest niedostępna. Poniżej zachowano wszystkie wyniki i informacje o błędach.";}
@@ -559,7 +559,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
                     var previous=history.find(parent.owner,"task-stream",id).map(d->readMap(d.body())).orElse(Map.of());
                     var streamed=new StringBuilder(Objects.toString(previous.get("text"),""));var fragments=new java.util.concurrent.atomic.AtomicInteger(((Number)previous.getOrDefault("chunks",0)).intValue());var generationStarted=System.nanoTime();
                     java.util.function.Consumer<String> visible=chunk->{if(chunk==null||chunk.isEmpty())return;streamed.append(chunk);history.put(document(parent.owner,"task-stream",id,Map.of("text",streamed.toString(),"chunks",fragments.get()+1)));var payload=new LinkedHashMap<String,Object>();payload.put("messageId",TaskResultDelivery.messageId(parent.owner,parent.task.conversationId(),id).toString());payload.put("conversationId",parent.task.conversationId());payload.put("requestId",id);payload.put("taskId",root.taskId());payload.put("text",chunk);payload.put("index",fragments.incrementAndGet());payload.put("elapsedMs",(System.nanoTime()-generationStarted)/1_000_000);payload.put("persisted",false);record(parent.owner,"assistant.message.delta",root.taskId(),payload);};
-                    var evidence=new StringBuilder();var outcomes=new ArrayList<Map<String,Object>>();int limit=Math.max(100,12000/Math.max(1,children.size()));
+                    var evidence=new StringBuilder();var outcomes=new ArrayList<Map<String,Object>>();int limit=Math.max(100,com.jarvis.common.ai.ModelContextBudget.scaled(12000,inferenceControl)/Math.max(1,children.size()));
                     for(var child:children){var item=new LinkedHashMap<String,Object>();String value=Objects.toString(child.task.result(),"");item.put("taskId",child.task.taskId());item.put("name",taskName(child));if(history.find(child.owner,"coverage-followup",child.task.taskId()).isPresent())item.put("purpose","GAP_INVESTIGATION");item.put("state",child.task.state());item.put("result",value.substring(0,Math.min(value.length(),limit)));item.put("truncated",value.length()>limit);item.put("error",child.task.error());item.put("recovery",recoverySummary(child));item.put("resultRef","/api/v1/companion/tasks/"+child.task.taskId()+"/result");item.put("evidence",history.documents(child.owner,"evidence",child.task.taskId()+"/").stream().map(d->readMap(d.body())).toList());
                         item.put("validation",history.find(child.owner,"deliverable-validation",child.task.taskId()).map(d->readMap(d.body())).orElse(Map.of("status","NOT_APPLICABLE")));
                         var sources=com.jarvis.tools.runtime.SourceEvidenceLedger.sources(com.jarvis.tools.runtime.SourceEvidenceLedger.rows(history,child.owner,child.task.taskId()));
@@ -613,7 +613,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
         String original=parent.submission.request().message();
         String verdict=null;var started=Instant.now();
         if(resultDelivery!=null&&!Thread.currentThread().isInterrupted())try{
-            String input=CoverageVerifier.input(original,Objects.toString(contract.get("resolvedIntent"),""),outcomes);
+            String input=CoverageVerifier.input(original,Objects.toString(contract.get("resolvedIntent"),""),outcomes,com.jarvis.common.ai.ModelContextBudget.scaled(CoverageVerifier.RESULT_EXCERPT,inferenceControl));
             String[] generated={null};AgentScope.run(new AgentScope.Scope(root.taskId(),root.taskId(),0,Set.of(),true),()->generated[0]=resultDelivery.verifyCoverage(parent.owner,parent.task.conversationId(),input));verdict=generated[0];
         }catch(Exception failure){LOG.warn("Coverage verification unavailable (taskId={} cause={}: {}); deterministic checks only",root.taskId(),failure.getClass().getSimpleName(),failure.getMessage());}
         var report=CoverageVerifier.report(verdict,outcomes);
@@ -628,7 +628,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
         }
         var state=admitted.isEmpty()?(report.complete()?"COMPLETE":"GAPS_UNRESOLVED"):"FOLLOW_UP";
         history.put(document(parent.owner,"coverage-verification",root.taskId(),Map.of("state",state,"report",report.toMap(),"followUpTaskIds",admitted,"startedAt",started,"finishedAt",Instant.now())));
-        LOG.info("COVERAGE_VERIFIED rootTaskId={} source={} items={} gaps={} followUps={} state={}",root.taskId(),report.source(),report.items().size(),report.items().stream().filter(i->!i.status().equals("COVERED")).count(),admitted.size(),state);
+        LOG.info("COVERAGE_VERIFIED rootTaskId={} source={} items={} gaps={} followUps={} state={} verdict=\"{}\"",root.taskId(),report.source(),report.items().size(),report.items().stream().filter(i->!i.status().equals("COVERED")).count(),admitted.size(),state,report.summary());
         if(admitted.isEmpty())return true;
         publishGroupState(parent);
         return false;

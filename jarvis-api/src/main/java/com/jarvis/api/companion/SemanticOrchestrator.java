@@ -206,7 +206,10 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
             // Models frequently omit entities. Derive them losslessly from identifier-like terms of the
             // resolved intent and goal that the conversation itself contains (never invented terms).
             if(!sources.equals("PRIVATE")&&value.path("requiresResearch").asBoolean()&&value.path("entities").isEmpty()&&groundingText!=null){
-                var derived=DeliverableValidator.groundedTerms(root.path("currentIntent").asText("")+" "+value.path("goal").asText(""),groundingText);
+                // The whole-request intent belongs to every deliverable only when there is exactly one; otherwise a
+                // weather deliverable would be required to mention the currencies of its sibling (production 15:45).
+                String scope=(root.path("deliverables").size()==1?root.path("currentIntent").asText("")+" ":"")+value.path("goal").asText("");
+                var derived=DeliverableValidator.groundedTerms(scope,groundingText);
                 if(!derived.isEmpty())value.putArray("entities").add(String.join(" ",derived));
             }
             if(web!=null&&!sources.equals("PRIVATE")){

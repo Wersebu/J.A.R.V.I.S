@@ -3538,8 +3538,11 @@ public class NativeToolLoopService {
                 || name.equals("browser") || name.startsWith("mcp_");
     }
 
+    /** Calibrated for an 8k slot; grown with the engine's real per-request context (see ModelContextBudget.scaled). */
     private static final int MAX_COMPACT_CONTENT_CHARS = 2500;
     private static final int MAX_COMPACT_LIST_ITEMS = 15;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.jarvis.common.ai.InferenceControl contentScale;
 
     /**
      * Compacts a tool result's data map for the model, bounding known-large fields (page text,
@@ -3566,12 +3569,13 @@ public class NativeToolLoopService {
                     continue;
                 }
                 String content = Objects.toString(value, "");
-                compact.put(key, content.length() <= MAX_COMPACT_CONTENT_CHARS
-                        ? content : content.substring(0, MAX_COMPACT_CONTENT_CHARS));
+                int contentLimit = com.jarvis.common.ai.ModelContextBudget.scaled(MAX_COMPACT_CONTENT_CHARS, contentScale);
+                compact.put(key, content.length() <= contentLimit ? content : content.substring(0, contentLimit));
                 continue;
             }
             if (value instanceof List<?> list) {
-                compact.put(key, list.size() <= MAX_COMPACT_LIST_ITEMS ? list : list.subList(0, MAX_COMPACT_LIST_ITEMS));
+                int listLimit = com.jarvis.common.ai.ModelContextBudget.scaled(MAX_COMPACT_LIST_ITEMS, contentScale);
+                compact.put(key, list.size() <= listLimit ? list : list.subList(0, listLimit));
                 continue;
             }
             compact.put(key, value);
