@@ -553,12 +553,14 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
                 Entry parent;List<Entry> children;synchronized(this){parent=tasks.get(root.taskId());if(parent==null||TERMINAL.contains(parent.task.state()))continue;children=tasks.values().stream().filter(e->e.scope!=null&&e.scope.rootTaskId().equals(root.taskId())).toList();}
                 if(!root.sealed()||children.stream().anyMatch(e->!TERMINAL.contains(e.task.state())))continue;
                 String id="task-group/"+root.groupId();String result=history.find(parent.owner,"task-synthesis",id).map(CompanionDocumentStore.Document::body).orElse(null);
+                // Verify completeness first; a gap starts one bounded follow-up round and synthesis waits for it.
+                if(result==null&&!coverageSettled(parent,root,children))continue;
                 if(result==null){
                     var previous=history.find(parent.owner,"task-stream",id).map(d->readMap(d.body())).orElse(Map.of());
                     var streamed=new StringBuilder(Objects.toString(previous.get("text"),""));var fragments=new java.util.concurrent.atomic.AtomicInteger(((Number)previous.getOrDefault("chunks",0)).intValue());var generationStarted=System.nanoTime();
                     java.util.function.Consumer<String> visible=chunk->{if(chunk==null||chunk.isEmpty())return;streamed.append(chunk);history.put(document(parent.owner,"task-stream",id,Map.of("text",streamed.toString(),"chunks",fragments.get()+1)));var payload=new LinkedHashMap<String,Object>();payload.put("messageId",TaskResultDelivery.messageId(parent.owner,parent.task.conversationId(),id).toString());payload.put("conversationId",parent.task.conversationId());payload.put("requestId",id);payload.put("taskId",root.taskId());payload.put("text",chunk);payload.put("index",fragments.incrementAndGet());payload.put("elapsedMs",(System.nanoTime()-generationStarted)/1_000_000);payload.put("persisted",false);record(parent.owner,"assistant.message.delta",root.taskId(),payload);};
                     var evidence=new StringBuilder();var outcomes=new ArrayList<Map<String,Object>>();int limit=Math.max(100,12000/Math.max(1,children.size()));
-                    for(var child:children){var item=new LinkedHashMap<String,Object>();String value=Objects.toString(child.task.result(),"");item.put("taskId",child.task.taskId());item.put("name",taskName(child));item.put("state",child.task.state());item.put("result",value.substring(0,Math.min(value.length(),limit)));item.put("truncated",value.length()>limit);item.put("error",child.task.error());item.put("recovery",recoverySummary(child));item.put("resultRef","/api/v1/companion/tasks/"+child.task.taskId()+"/result");item.put("evidence",history.documents(child.owner,"evidence",child.task.taskId()+"/").stream().map(d->readMap(d.body())).toList());
+                    for(var child:children){var item=new LinkedHashMap<String,Object>();String value=Objects.toString(child.task.result(),"");item.put("taskId",child.task.taskId());item.put("name",taskName(child));if(history.find(child.owner,"coverage-followup",child.task.taskId()).isPresent())item.put("purpose","GAP_INVESTIGATION");item.put("state",child.task.state());item.put("result",value.substring(0,Math.min(value.length(),limit)));item.put("truncated",value.length()>limit);item.put("error",child.task.error());item.put("recovery",recoverySummary(child));item.put("resultRef","/api/v1/companion/tasks/"+child.task.taskId()+"/result");item.put("evidence",history.documents(child.owner,"evidence",child.task.taskId()+"/").stream().map(d->readMap(d.body())).toList());
                         item.put("validation",history.find(child.owner,"deliverable-validation",child.task.taskId()).map(d->readMap(d.body())).orElse(Map.of("status","NOT_APPLICABLE")));
                         var sources=com.jarvis.tools.runtime.SourceEvidenceLedger.sources(com.jarvis.tools.runtime.SourceEvidenceLedger.rows(history,child.owner,child.task.taskId()));
                         item.put("sources",sources.stream().filter(s->"PAGE_READ".equals(s.get("verification"))).findAny().isPresent()?sources.stream().filter(s->"PAGE_READ".equals(s.get("verification"))).limit(8).toList():sources.stream().limit(5).toList());
@@ -568,6 +570,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
                     if(!String.valueOf(rootContract.getOrDefault("resolvedIntent","")).isBlank())envelope.put("resolvedIntent",rootContract.get("resolvedIntent"));
                     if(rootContract.containsKey("relation"))envelope.put("relation",rootContract.get("relation"));
                     envelope.put("outcomes",outcomes);envelope.put("allExpectedAgentsRegistered",children.size()>=root.expectedAgents());
+                    history.find(parent.owner,"coverage-verification",root.taskId()).ifPresent(d->envelope.put("coverage",readMap(d.body()).get("report")));
                     evidence.append(mapper.writeValueAsString(envelope));
                     record(parent.owner,"assistant.message.generation.started",root.taskId(),Map.of("conversationId",parent.task.conversationId(),"requestId",id,"taskId",root.taskId(),"agentId",root.taskId(),"messageId",TaskResultDelivery.messageId(parent.owner,parent.task.conversationId(),id).toString(),"role","MAIN_CONVERSATION"));
                     String synthesis;try{if(!previous.isEmpty())throw new IllegalStateException("Recovered interrupted synthesis; preserving the visible prefix instead of regenerating it");String[] generated={null};var started=Instant.now();AgentScope.run(new AgentScope.Scope(root.taskId(),root.taskId(),0,Set.of(),true),()->{try{generated[0]=resultDelivery.synthesize(parent.owner,parent.task.conversationId(),evidence.toString(),visible);}finally{history.put(document(parent.owner,"agent-telemetry",root.taskId(),Map.of("taskId",root.taskId(),"startedAt",started,"finishedAt",Instant.now(),"phase","AGGREGATION","tokens",AgentScope.measured())));}});synthesis=Objects.requireNonNull(generated[0],"Empty synthesis");if(synthesis.isBlank())throw new IllegalStateException("Empty main-agent response");}catch(Exception failure){
@@ -592,6 +595,61 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
                 if(deliver(parent,id,"AGGREGATE",result))synchronized(this){boolean complete=history.find(parent.owner,"task-synthesis-status",id).isEmpty()&&children.size()>=root.expectedAgents()&&!children.isEmpty()&&children.stream().allMatch(c->c.task.state().equals("COMPLETED"));if(complete&&plans!=null)complete=plans.verifiedComplete(parent.owner,parent.task.taskId());boolean partial=children.stream().anyMatch(c->c.task.result()!=null&&!c.task.result().isBlank());change(parent,complete?"COMPLETED":partial?"PARTIALLY_COMPLETED":"FAILED",result,complete?null:"Co najmniej jeden agent nie spełnił celu");}
             }catch(Exception failure){LOG.error("Root aggregation deferred; durable state retained",failure);}
         }
+    }
+    /**
+     * Coordinator verification after all workers finished: every requested item covered? Gaps start one bounded
+     * follow-up round in the same group (obtain the item, or establish with sources why it is unavailable).
+     * @return true when synthesis may proceed now
+     */
+    private boolean coverageSettled(Entry parent,Root root,List<Entry> children){
+        if(history.find(parent.owner,"coverage-verification",root.taskId()).isPresent())return true;
+        // Cancelled work is the user's decision, not a gap; without a Main Conversation Agent there is no verifier.
+        if(resultDelivery==null||parent.task.state().equals("CANCEL_REQUESTED")||children.stream().anyMatch(c->c.task.state().equals("CANCELLED"))){
+            history.put(document(parent.owner,"coverage-verification",root.taskId(),Map.of("state","SKIPPED")));return true;}
+        var outcomes=new ArrayList<Map<String,Object>>();
+        for(var child:children){var item=new LinkedHashMap<String,Object>();item.put("name",taskName(child));item.put("state",child.task.state());item.put("result",Objects.toString(child.task.result(),""));item.put("error",child.task.error());item.put("goal",child.submission==null?"":child.submission.request().message());
+            item.put("validation",history.find(child.owner,"deliverable-validation",child.task.taskId()).map(d->readMap(d.body())).orElse(Map.of("status","NOT_APPLICABLE")));outcomes.add(item);}
+        var contract=history.find(parent.owner,"deliverable-contract",root.taskId()).map(d->readMap(d.body())).orElse(Map.of());
+        String original=parent.submission.request().message();
+        String verdict=null;var started=Instant.now();
+        if(resultDelivery!=null&&!Thread.currentThread().isInterrupted())try{
+            String input=CoverageVerifier.input(original,Objects.toString(contract.get("resolvedIntent"),""),outcomes);
+            String[] generated={null};AgentScope.run(new AgentScope.Scope(root.taskId(),root.taskId(),0,Set.of(),true),()->generated[0]=resultDelivery.verifyCoverage(parent.owner,parent.task.conversationId(),input));verdict=generated[0];
+        }catch(Exception failure){LOG.warn("Coverage verification unavailable (taskId={} cause={}: {}); deterministic checks only",root.taskId(),failure.getClass().getSimpleName(),failure.getMessage());}
+        var report=CoverageVerifier.report(verdict,outcomes);
+        var admitted=new ArrayList<String>();
+        if(!report.followUps().isEmpty())synchronized(this){
+            if(TERMINAL.contains(parent.task.state()))return true;
+            for(var followUp:report.followUps())try{
+                var reason=report.items().stream().filter(i->i.item().equalsIgnoreCase(followUp.item())).map(CoverageVerifier.Item::reason).findFirst().orElse("");
+                var related=children.stream().filter(c->taskName(c).equalsIgnoreCase(followUp.relatedWorker())).findFirst().orElse(null);
+                admitted.add(submitFollowUp(parent,root,followUp,CoverageVerifier.followUpGoal(original,followUp,reason),related).taskId());
+            }catch(RuntimeException refused){LOG.warn("Coverage follow-up not admitted (taskId={} item={} cause={})",root.taskId(),followUp.item(),refused.toString());}
+        }
+        var state=admitted.isEmpty()?(report.complete()?"COMPLETE":"GAPS_UNRESOLVED"):"FOLLOW_UP";
+        history.put(document(parent.owner,"coverage-verification",root.taskId(),Map.of("state",state,"report",report.toMap(),"followUpTaskIds",admitted,"startedAt",started,"finishedAt",Instant.now())));
+        LOG.info("COVERAGE_VERIFIED rootTaskId={} source={} items={} gaps={} followUps={} state={}",root.taskId(),report.source(),report.items().size(),report.items().stream().filter(i->!i.status().equals("COVERED")).count(),admitted.size(),state);
+        if(admitted.isEmpty())return true;
+        publishGroupState(parent);
+        return false;
+    }
+    /** One follow-up worker in the coordinator's group: web research plus the tools of the related worker. */
+    private synchronized Task submitFollowUp(Entry parent,Root current,CoverageVerifier.FollowUp followUp,String goal,Entry related){
+        var root=roots.getOrDefault(current.taskId(),current);
+        var tools=new LinkedHashSet<String>(List.of("web__search_web","web__read_web_page","output__read","output__grep","presentation__compose"));
+        for(String operation:List.of("create","get","add_step","update_step","reorder","complete"))tools.add("taskplan__"+operation);
+        if(related!=null&&related.scope!=null)tools.addAll(related.scope.tools());
+        tools.remove("companion__submit");
+        String name=("Weryfikacja: "+followUp.item());if(name.length()>120)name=name.substring(0,120);
+        String step=null;if(plans!=null){var plan=plans.find(parent.owner,root.taskId()).orElse(null);if(plan!=null){plan=plans.add(parent.owner,root.taskId(),plan.revision(),name,null,plan.steps().size());step=plan.steps().getLast().stepId();}}
+        var scope=new AgentScope.Scope(root.taskId(),root.taskId(),1,tools,true);
+        String requestId=parent.submission.request().parentRequestId();
+        var request=new Request(goal,"TASK",50,null,1,name,List.of(),parent.task.conversationId(),requestId);
+        var child=submitInternal(parent.owner,request,parent.task.conversationId(),requestId+"/coverage/"+submissionKey("coverage",followUp.item(),"TASK"),scope,root.groupId());
+        history.put(document(parent.owner,"coverage-followup",child.taskId(),Map.of("rootTaskId",root.taskId(),"item",followUp.item())));
+        var steps=new LinkedHashMap<>(root.steps());if(step!=null)steps.put(child.taskId(),step);
+        var updated=new Root(root.taskId(),root.groupId(),root.expectedAgents()+1,steps,true);roots.put(root.taskId(),updated);history.put(document(parent.owner,"orchestration-root",root.taskId(),updated));
+        return child;
     }
     public synchronized Map<String,Object> metrics(String owner){
         var own=list(owner);var result=new LinkedHashMap<String,Object>();

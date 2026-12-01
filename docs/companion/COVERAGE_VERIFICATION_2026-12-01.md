@@ -1,0 +1,54 @@
+# Weryfikacja kompletności i rozmowa w trakcie pracy agentów (2026-12-01)
+
+Incydent produkcyjny 2026-12-01 15:05:
+- „podaj pogode na jutro w warszawie kurs horwackiej kuny euro oraz funta brytyjskiego i sprawdź kalendarz”
+  → router utworzył tylko 3 zadania (pogoda, EUR+GBP, kalendarz); **kuna nigdy nie została zlecona**, a odpowiedź
+  zbiorcza pominęła ją bez słowa.
+- „7*8?” wysłane w trakcie pracy grupy → poprawnie DIRECT, ale generowanie odpowiedzi padło →
+  użytkownik zobaczył „Cognitive pipeline failed”.
+
+## Założenia (od użytkownika)
+1. Gdy Jarvis uruchamia agentów, zawsze można z nim dalej rozmawiać.
+2. Gdy agenci skończą, Jarvis najpierw weryfikuje, czy dane są poprawne i kompletne.
+3. Jeśli kompletu nie ma, szuka przyczyny (np. kuna wycofana 1.01.2023, zastąpiona euro).
+
+## 1. Rozmowa zawsze odpowiada — `ModelExecutionStage`
+Ścieżka conversation-only (DIRECT/CONTROL) przy błędzie generowania (przepełnienie kontekstu slotu, pusta/ucięta
+odpowiedź, błąd formatu, przeciążenie silnika):
+1. próba z pełnym kontekstem,
+2. jedna próba **kompaktowa** (krótka tożsamość, polityka, stan zadań ≤2400 znaków, 4 ostatnie tury po ≤300 znaków),
+3. uczciwy komunikat (`internalFailureNotice`), nigdy wyjątek „Cognitive pipeline failed”.
+Jeśli część odpowiedzi była już widoczna — zostaje, z dopiskiem, że została przerwana. Anulowanie nadal propaguje.
+Log: `[CONVERSATION_REPLY_FAILED] requestId=… compact=… cause=…`.
+
+## 2. Weryfikacja przed odpowiedzią — `CoverageVerifier` + `CompanionTasks.coverageSettled`
+Gdy wszyscy agenci grupy są w stanie terminalnym, a synteza jeszcze nie powstała, koordynator:
+- wywołuje `TaskResultDelivery.verifyCoverage` (bez narzędzi, tło, kompaktowe wejście: oryginalne pytanie,
+  resolvedIntent, po ≤600 znaków wyniku na agenta) → JSON `items[] {item,status COVERED|MISSING|INVALID,reason}`
+  + `followUps[]`,
+- zawsze dokłada deterministyczne braki (agent nie-COMPLETED, walidacja źródeł odrzucona) — tylko do raportu (synteza musi je omówić); rundę wyjaśniającą zleca wyłącznie weryfikator modelowy, bo agent wykonał już własne ograniczone odzyskiwanie,
+- zapisuje dokument `coverage-verification/<rootTaskId>` (`state` COMPLETE | FOLLOW_UP | GAPS_UNRESOLVED | SKIPPED).
+Błąd weryfikatora = tylko kontrole deterministyczne (nigdy nie blokuje odpowiedzi).
+Log: `COVERAGE_VERIFIED rootTaskId=… source=MODEL|DETERMINISTIC items=… gaps=… followUps=… state=…`.
+
+## 3. Wyjaśnianie braków — jedna ograniczona runda
+Dla każdego braku (max 3) w **tej samej grupie** startuje agent „Weryfikacja: <element>”
+(dokument `coverage-followup/<taskId>`, krok planu, `expectedAgents+1` → panel w UI pokazuje N+1 agentów).
+Cel: zdobyć element, a jeśli się nie da — ustalić ze źródłami DLACZEGO (wycofany, zastąpiony, przemianowany, literówka…)
+i co go zastąpiło. Narzędzia: `web__search_web`, `web__read_web_page`, output/taskplan/presentation + narzędzia
+powiązanego agenta (bez `companion__submit`). Runda jest jedna — po niej synteza rusza niezależnie od wyniku.
+Bez rundy: anulowanie przez użytkownika, braki autoryzacji/uprawnień (przyczyna znana), brak Main Conversation Agent.
+
+## 4. Synteza — `SYNTHESIS_POLICY`
+Koperta dowodów zawiera `coverage` (raport weryfikacji), a wyniki agentów wyjaśniających mają `purpose: GAP_INVESTIGATION`.
+Polityka wymaga odniesienia się do KAŻDEGO żądanego elementu; brak = naturalne wyjaśnienie przyczyny z daty/źródła
+ustalonego przez agenta wyjaśniającego, albo jasne „nie udało się pobrać”. Nigdy ciche pominięcie.
+
+## Kontrakt / Windows
+Bez nowych typów zdarzeń. Agent wyjaśniający to zwykły worker grupy (`task.created`, `agent.tool.*`, plan step).
+Na czas weryfikacji `aggregationState` pozostaje `WAITING`.
+
+## Testy
+- `jarvis-memory`: `ConversationDuringDelegationTest` (kompaktowa ponowna próba, komunikat zamiast błędu, anulowanie).
+- `jarvis-api`: `CoverageVerificationTest` (parsowanie werdyktu, braki deterministyczne, autoryzacja bez rundy,
+  limit 3, scenariusz kuny end-to-end w `CompanionTasks`: 3 agentów → weryfikacja → 4. agent → jedna synteza z `coverage`).

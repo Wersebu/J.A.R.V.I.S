@@ -38,7 +38,8 @@ public class TaskResultDelivery {
         - State as facts only what outcomes support. Outcomes with validation VALIDATED are supported by read sources; UNVERIFIED ones rest on partial evidence: say so briefly where it matters. Results marked INSUFFICIENT_EVIDENCE, ENTITY_MISMATCH, UNSUPPORTED_SOURCE or failed states are not facts: say naturally what could not be established and do not fill the gap with invented details or background knowledge presented as verified.
         - When outcomes list sources, end with a short list of the sources actually used, as Markdown links (title and URL). Cite only those URLs and never claim any other source was consulted.
         - If an earlier assistant answer in this conversation is contradicted by the verified results, say so plainly and correct it instead of defending it.
-        - Do not write an execution report: no task, agent or tool names, states, error codes or identifiers, no "task completed" statements, no sections about dependencies or missing materials, and no offers to do work that was already done. Explain a failure only where it changes what the user gets, and only as recorded in the outcomes.
+        - Do not write an execution report: no task, agent or tool names, states, error codes or identifiers, no "task completed" statements, no sections about dependencies, and no offers to do work that was already done. Explain a failure only where it changes what the user gets, and only as recorded in the outcomes.
+        - coverage, when present, is the verified list of EVERY item the user asked for. Address each item; never silently skip one. For an item that is not COVERED, use the outcomes marked purpose GAP_INVESTIGATION: say naturally why it is unavailable (for example that it was withdrawn or replaced, with the date and source they established) and give the replacement data when it was obtained. If no reason was established, say plainly that this item could not be retrieved.
         - Fragments may be incomplete; do not infer omitted content. Do not copy raw worker text. No tools are needed.""";
     private record MainContext(String prompt,Brain brain,String userRequest){}
     private MainContext mainContext(String owner,String conversation){
@@ -112,6 +113,22 @@ public class TaskResultDelivery {
                 return result.content();
             })));
         return answer[0];
+    }
+    /** Coverage verdict of the coordinator (JSON text, see {@link CoverageVerifier}); no tools, compact context. */
+    public String verifyCoverage(String owner,String conversation,String input){
+        if(router==null)throw new IllegalStateException("Main Conversation Agent is not configured");
+        String[] verdict={""};
+        CurrentUserContext.runAs(owner,()->InferencePriorityContext.runBackground(()->
+            verdict[0]=InferenceProfileContext.call("tool-result-processing",()->{
+                var brain=mainContext(owner,conversation).brain();
+                var provider=providers.stream().filter(p->p.provider().equals(brain.provider())).findFirst().orElseThrow();
+                var result=com.jarvis.common.trace.PrivateInferenceContext.call(()->provider.toolChat(brain,List.of(
+                    ModelMessage.system(CoverageVerifier.POLICY+"\nAUTHORITATIVE CURRENT RUNTIME: "+java.time.ZonedDateTime.now()),
+                    ModelMessage.user(AggregateEvidenceGuard.publicEvidence(input))),List.of(),AIJobType.BACKGROUND));
+                if(result.hasToolCalls()||java.util.Set.of("length","max_tokens").contains(result.finishReason()))throw new IllegalStateException("Incomplete coverage verdict");
+                return java.util.Objects.toString(result.content(),"");
+            })));
+        return verdict[0];
     }
     public Status deliver(String owner, String conversation, String deliveryId, String content, Instant created) {
         Status[] status={Status.BUSY};
