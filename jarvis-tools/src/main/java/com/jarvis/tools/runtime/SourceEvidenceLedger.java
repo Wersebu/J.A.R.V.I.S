@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -116,6 +117,15 @@ public class SourceEvidenceLedger {
                 row.put("source", text(data.getOrDefault("source", data.getOrDefault("provider", tool))));
             }
         }
+        // Private data (mail, calendar, ...) is never stored, only the identifiers it contained, so Core can
+        // reject a worker report that names addresses or items no tool returned (fabricated data).
+        if (result.success()) {
+            var addresses = new java.util.LinkedHashSet<String>();
+            var titles = new java.util.LinkedHashSet<String>();
+            collectIdentifiers(data, addresses, titles, 0);
+            if (!addresses.isEmpty()) row.put("observedAddresses", List.copyOf(addresses));
+            if (!titles.isEmpty()) row.put("observedTitles", List.copyOf(titles));
+        }
         // Dedicated data APIs (weather, exchange rates, ...) report their own source URLs in result data;
         // those were genuinely retrieved and may be cited.
         if (result.success()) {
@@ -132,6 +142,25 @@ public class SourceEvidenceLedger {
     }
 
     /** All ledger rows of a task, in execution order. */
+    static final java.util.regex.Pattern EMAIL = java.util.regex.Pattern.compile("[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+\\.[A-Za-z]{2,}");
+    private static final Set<String> TITLE_KEYS = Set.of("subject", "title", "summary", "name");
+
+    private static void collectIdentifiers(Object value, Set<String> addresses, Set<String> titles, int depth) {
+        if (value == null || depth > 8 || addresses.size() > 500) return;
+        if (value instanceof Map<?, ?> map) {
+            for (var entry : map.entrySet()) {
+                if (entry.getValue() instanceof String text && TITLE_KEYS.contains(String.valueOf(entry.getKey()).toLowerCase(Locale.ROOT)) && !text.isBlank() && titles.size() < 300)
+                    titles.add(text.strip().length() <= 160 ? text.strip() : text.strip().substring(0, 160));
+                collectIdentifiers(entry.getValue(), addresses, titles, depth + 1);
+            }
+        } else if (value instanceof Iterable<?> list) {
+            for (Object item : list) collectIdentifiers(item, addresses, titles, depth + 1);
+        } else if (value instanceof String text) {
+            var matcher = EMAIL.matcher(text);
+            while (matcher.find() && addresses.size() <= 500) addresses.add(matcher.group().toLowerCase(Locale.ROOT));
+        }
+    }
+
     public static List<Map<String, Object>> rows(CompanionDocumentStore documents, String owner, String taskId) {
         if (documents == null || owner == null || taskId == null) return List.of();
         var rows = new ArrayList<Map<String, Object>>();

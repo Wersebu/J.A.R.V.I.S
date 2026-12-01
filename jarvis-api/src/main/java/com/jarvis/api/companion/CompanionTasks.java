@@ -285,7 +285,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
         var initial=drainInstructions(entry.owner,entry.task.taskId());
         if(!initial.isEmpty())message+="\nAdditional user instructions:\n"+String.join("\n",initial);
         var contract=deliverableContract(entry.owner,entry.task.taskId());
-        String objective=message;int evidenceBefore=-1;DeliverableValidator.Result previous=null;
+        String objective=message;int evidenceBefore=-1;DeliverableValidator.Result previous=null;boolean fabricationCorrected=false;
         while(true){
             if(Thread.currentThread().isInterrupted()||System.nanoTime()>=entry.deadline)throw new IllegalStateException("Task interrupted or expired");
             var request=workerRequest(entry,message);
@@ -294,6 +294,20 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
                 if(!entry.instructions.isEmpty()){
                     message="Continue the task with these additional authenticated user instructions:\n"+String.join("\n",entry.instructions);entry.instructions.clear();
                     objective=objective+"\nAdditional user instructions were applied during execution.";
+                    continue;
+                }
+            }
+            // Invented identifiers are never accepted: one corrective round, then the report is discarded entirely
+            // (no partial text), so fabricated data can never reach the user, not even through degraded aggregation.
+            {
+                var observedRows=com.jarvis.tools.runtime.SourceEvidenceLedger.rows(history,entry.owner,entry.task.taskId());
+                var invented=FabricationGuard.unobservedAddresses(result,observedRows,objective);
+                if(!invented.isEmpty()){
+                    LOG.warn("[FABRICATED_DATA] taskId={} unobservedAddresses={} corrected={}",entry.task.taskId(),invented.size(),fabricationCorrected);
+                    if(fabricationCorrected)throw new IncompleteTaskException("FABRICATED_DATA: report named "+invented.size()+" address(es) no tool returned",null);
+                    fabricationCorrected=true;
+                    executionStatus(entry,"RETRYING","FABRICATED_DATA");executionStatus(entry,"RUNNING",null);
+                    message=objective+"\n\nCORE VALIDATION FEEDBACK (your previous report was rejected and not shown to the user):\n"+FabricationGuard.feedback(invented);
                     continue;
                 }
             }
