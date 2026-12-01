@@ -50,10 +50,13 @@ final class DeliverableValidator {
 
     private static final Pattern URL = Pattern.compile("https?://[^\\s)\\]>\"'`]+");
 
-    /** Research deliverable: public/mixed sources with an investigation or an exact subject to establish. */
+    /**
+     * Research deliverable: public/mixed sources that the router marked as requiring investigation.
+     * Plain lookups (weather, a published rate) are not research even when they name entities; giving
+     * them the research protocol pushed workers from dedicated APIs into repeated web searches.
+     */
     static boolean research(Map<String, Object> contract) {
-        return applies(contract) && (Boolean.TRUE.equals(contract.get("requiresResearch"))
-                || contract.get("entities") instanceof List<?> entities && !entities.isEmpty());
+        return applies(contract) && Boolean.TRUE.equals(contract.get("requiresResearch"));
     }
 
     static boolean applies(Map<String, Object> contract) {
@@ -75,6 +78,7 @@ final class DeliverableValidator {
         for (var row : rows) {
             if (!Boolean.TRUE.equals(row.get("success"))) continue;
             addUrl(known, knownHosts, row.get("url"));
+            if (row.get("urls") instanceof List<?> urls) for (Object url : urls) addUrl(known, knownHosts, url);
             if (row.get("results") instanceof List<?> results) for (Object hit : results)
                 if (hit instanceof Map<?, ?> map) addUrl(known, knownHosts, map.get("url"));
         }
@@ -85,7 +89,10 @@ final class DeliverableValidator {
             String canonical = SourceEvidenceLedger.canonical(cited);
             String host = SourceEvidenceLedger.host(cited);
             boolean pathless = canonical.equals(host);
-            if (!known.contains(canonical) && !(pathless && knownHosts.contains(host))) unsupported.add(cited);
+            // A cited site root is supported when that site, or one of its subdomains, was retrieved
+            // (e.g. open-meteo.com for data fetched from api.open-meteo.com).
+            boolean siteRetrieved = !host.isBlank() && knownHosts.stream().anyMatch(h -> h.equals(host) || h.endsWith("." + host));
+            if (!known.contains(canonical) && !(pathless && siteRetrieved)) unsupported.add(cited);
         }
         if (!unsupported.isEmpty()) {
             reasons.add("cited sources were not retrieved in this task: " + String.join(", ", unsupported));

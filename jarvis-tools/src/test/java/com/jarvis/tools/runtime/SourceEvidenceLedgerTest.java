@@ -47,6 +47,20 @@ class SourceEvidenceLedgerTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void dedicatedApiSourceUrlsAreRecorded() {
+        var store = new InMemoryCompanionStore();
+        ObjectProvider<CompanionDocumentStore> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(store);
+        new SourceEvidenceLedger(provider).record("o", "w", new ToolRequest("weather", "GET", "c", "r", "", "", Map.of("location", "Warszawa")),
+                new ToolResult(true, "weather", "GET", "r", "c", false, List.of(), "", Map.of("source", "https://api.open-meteo.com/v1/forecast?x=1",
+                        "nested", Map.of("weatherCodeSource", "https://open-meteo.com/en/docs"), "values", Map.of("temperature", List.of(3, 4))), "", "", false, ""));
+        var row = SourceEvidenceLedger.rows(store, "o", "w").getFirst();
+        assertEquals("OTHER", row.get("kind"));
+        assertEquals(java.util.Set.of("https://api.open-meteo.com/v1/forecast?x=1", "https://open-meteo.com/en/docs"), java.util.Set.copyOf((List<?>) row.get("urls")));
+    }
+
+    @Test
     void canonicalUrlIgnoresSchemeWwwFragmentAndTrailingSlash() {
         assertEquals(SourceEvidenceLedger.canonical("https://www.example.org/a/b/#x"), SourceEvidenceLedger.canonical("http://example.org/a/b"));
     }

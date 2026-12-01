@@ -641,7 +641,15 @@ public class NativeToolLoopService {
                     %s
                     """.formatted(request.conversationContext())));
         }
-        messages.add(ModelMessage.system(goalContractStatusBlock(agentState.goalContract())));
+        messages.add(ModelMessage.system(goalContractStatusBlock(agentState.goalContract(),request.userMessage())));
+        // Dedicated data operations (weather, published rates, ...) are authoritative; web search is their fallback.
+        // One compact line, only when both are offered (per-slot context budget).
+        var dedicatedData=definitions.stream().map(NativeToolDefinition::name).filter(n->java.util.stream.Stream.of("web__","output__","taskplan__","plan__","presentation__","companion__","agent__","system__").noneMatch(n::startsWith)).toList();
+        if(ResearchProtocol.applies(definitions)&&!dedicatedData.isEmpty()&&dedicatedData.size()<=4){
+            // Folded into the goal block (no extra message overhead).
+            var block=messages.removeLast();
+            messages.add(ModelMessage.system(block.content().stripTrailing()+"\nPrefer "+String.join(", ",dedicatedData)+"; web search only as fallback."));
+        }
         // Workers receive it only for contract-declared research; the interactive loop whenever web search is offered.
         if (ResearchProtocol.applies(definitions) && (com.jarvis.common.companion.AgentScope.current() == null || com.jarvis.common.companion.ResearchScope.active())) {
             messages.add(ModelMessage.system(ResearchProtocol.instructions(
@@ -3794,6 +3802,16 @@ public class NativeToolLoopService {
         return new CompletionVerification(CompletionDecision.CONTINUE, List.of(), missing,
                 missing.contains("tool_evidence") ? "collect evidence with a relevant tool" : "close the missing criteria",
                 "Goal contract is not satisfied yet: " + missing);
+    }
+
+    /** The goal is not repeated when it is exactly the user message already present in this request (per-slot budget). */
+    private String goalContractStatusBlock(GoalContract contract, String userMessage) {
+        String goal = contract.originalGoal() != null && contract.originalGoal().strip().equals(userMessage == null ? "" : userMessage.strip())
+                ? "(the user message)" : contract.originalGoal();
+        String outcome = contract.requiredOutcome() != null && contract.requiredOutcome().strip().equals(contract.originalGoal() == null ? "" : contract.originalGoal().strip())
+                ? "the original goal" : contract.requiredOutcome();
+        return goalContractStatusBlock(new GoalContract(goal, outcome, contract.completionCriteria(), contract.acquiredEvidence(),
+                contract.remainingRequirements(), contract.canFinalize()));
     }
 
     private String goalContractStatusBlock(GoalContract contract) {

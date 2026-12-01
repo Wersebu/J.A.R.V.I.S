@@ -116,6 +116,13 @@ public class SourceEvidenceLedger {
                 row.put("source", text(data.getOrDefault("source", data.getOrDefault("provider", tool))));
             }
         }
+        // Dedicated data APIs (weather, exchange rates, ...) report their own source URLs in result data;
+        // those were genuinely retrieved and may be cited.
+        if (result.success()) {
+            var urls = new java.util.LinkedHashSet<String>();
+            collectUrls(data, urls, 0);
+            if (!urls.isEmpty()) row.put("urls", List.copyOf(urls));
+        }
         try {
             String id = taskId + "/" + String.format(Locale.ROOT, "%020d", SEQUENCE.incrementAndGet());
             documents.put(new CompanionDocumentStore.Document(owner, KIND, id, JSON.writeValueAsString(row), Instant.now()));
@@ -195,6 +202,21 @@ public class SourceEvidenceLedger {
             return host == null ? "" : host.toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
         } catch (RuntimeException invalid) {
             return "";
+        }
+    }
+
+    private static void collectUrls(Object value, java.util.Set<String> urls, int depth) {
+        if (value == null || depth > 6 || urls.size() >= 30) return;
+        if (value instanceof String text) {
+            String trimmed = text.strip();
+            if ((trimmed.startsWith("http://") || trimmed.startsWith("https://")) && !trimmed.contains(" ") && trimmed.length() < 2048) urls.add(trimmed);
+        } else if (value instanceof Map<?, ?> map) {
+            for (Object item : map.values()) collectUrls(item, urls, depth + 1);
+        } else if (value instanceof com.fasterxml.jackson.databind.JsonNode node) {
+            if (node.isTextual()) collectUrls(node.asText(), urls, depth);
+            else if (node.isContainerNode()) for (var child : node) collectUrls(child, urls, depth + 1);
+        } else if (value instanceof Iterable<?> items) {
+            for (Object item : items) collectUrls(item, urls, depth + 1);
         }
     }
 

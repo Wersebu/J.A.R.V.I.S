@@ -94,6 +94,23 @@ class ResearchGroundingTest {
         assertTrue(DeliverableValidator.research(AUDI));
     }
 
+    @Test void sourcesReportedByDedicatedApisMayBeCitedAndLookupsStayOnTheirApi() {
+        // Production 2026-12-01 02:08: weather GET succeeded, the answer cited Open-Meteo, the agent was marked FAILED.
+        var weather = Map.<String, Object>of("sources", "PUBLIC", "entities", List.of("Warszawa"), "requiresResearch", false);
+        var rows = List.of(row(Map.of("kind", "OTHER", "tool", "weather", "operation", "GET", "success", true,
+                "urls", List.of("https://api.open-meteo.com/v1/forecast?latitude=52.2&longitude=21.0", "https://open-meteo.com/en/docs"))));
+        var tools = Set.of("weather__get", "web__search_web", "web__read_web_page");
+        assertEquals(DeliverableValidator.Status.VALIDATED, DeliverableValidator.validate(weather, tools,
+                "Jutro w Warszawie 3 °C, zachmurzenie. Źródło: [Open-Meteo](https://open-meteo.com)", rows).status());
+        assertEquals(DeliverableValidator.Status.UNSUPPORTED_SOURCE, DeliverableValidator.validate(weather, tools,
+                "Jutro w Warszawie 3 °C. Źródło: https://pogoda.example.org", rows).status(), "an unretrieved site is still rejected");
+        // Simple lookups get no research protocol and are told to use their dedicated data operation first.
+        var rates = Map.<String, Object>of("objective", "Kursy HRK, EUR i GBP", "sources", "PUBLIC", "entities", List.of("HRK", "EUR", "GBP"), "requiresResearch", false, "relation", "NEW");
+        assertFalse(DeliverableValidator.research(rates));
+        assertEquals("Kursy HRK, EUR i GBP", SemanticOrchestrator.workerObjective(rates, Set.of("exchange__rate", "web__search_web", "web__read_web_page")),
+                "plain lookups keep a lean goal; the dedicated-API preference is a single tool-loop line");
+    }
+
     @Test void publicFactDeliverableReceivesWebFallbackAndStructuredObjective() throws Exception {
         var fixture = router();
         var route = route("CORRECTION", "Search the internet for the Audi A8 D3 6.0 W12 engine specifications",
