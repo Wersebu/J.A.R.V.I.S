@@ -115,4 +115,34 @@ class CalendarWriteRoutingTest {
         assertTrue(SemanticOrchestrator.WRITE_REQUEST.matcher("zapisz obiad u babci patrycji na 26 grudnia").find());
         assertTrue(SemanticOrchestrator.WRITE_REQUEST.matcher("Dodaj spotkanie jutro o 10").find());
     }
+
+    /** Production 2026-12-01 19:23: REFRESH_REQUIRED made the router answer DIRECT "refresh the connection first". */
+    @Test
+    void missingPermissionNeverTurnsAWriteIntoARefusal() throws Exception {
+        var engine = engine();
+        var sent = new ArrayList<List<ModelMessage>>();
+        var calls = new AtomicInteger();
+        var refuse = Map.<String, Object>of("action", "DIRECT", "currentIntent", "Add a calendar event 'obiad u babci patrycji' on 26 December", "answer", "", "relation", "NEW",
+                "families", List.of(), "operations", List.of(), "deliverables", List.of());
+        var create = Map.<String, Object>of("action", "TOOLS", "currentIntent", "Add a calendar event 'obiad u babci patrycji' on 26 December", "answer", "", "relation", "NEW",
+                "families", List.of("calendar"), "operations", List.of("calendar__create"), "deliverables", List.of());
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenAnswer(i -> {
+            sent.add(List.copyOf(i.getArgument(1)));
+            return decision(calls.incrementAndGet() == 1 ? refuse : create);
+        });
+        when(tasks.submitOrchestration(anyString(), anyString(), anyString(), anyString(), anyList(), anySet(), anyBoolean()))
+                .thenReturn(new CompanionTasks.Task("root", "CONVERSATION", "RUNNING", 50, null, java.time.Instant.now(), java.time.Instant.now(), null, null));
+        assertEquals("DELEGATE", engine.orchestrate("owner", "c", "19-23", AutonomousOrchestration.Context.current("zapisz obiad u babci patrycji na 26 grudnia"), brain).action());
+        String repair = String.join("\n", sent.get(1).stream().map(ModelMessage::content).toList());
+        assertTrue(repair.contains("Do not answer DIRECT") && repair.contains("calendar__create") && repair.contains("consent automatically"), repair);
+    }
+
+    @Test
+    void howToQuestionMayStillBeAnsweredDirectly() throws Exception {
+        var engine = engine();
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenReturn(decision(Map.of("action", "DIRECT", "currentIntent", "Explain how to add an event in Google Calendar", "answer", "", "relation", "NEW",
+                "families", List.of(), "operations", List.of(), "deliverables", List.of())));
+        assertEquals("DIRECT", engine.orchestrate("owner", "c", "how", AutonomousOrchestration.Context.current("jak samemu dodać wydarzenie w kalendarzu google?"), brain).action());
+        verify(provider, times(2)).toolChat(any(), anyList(), anyList(), any());
+    }
 }

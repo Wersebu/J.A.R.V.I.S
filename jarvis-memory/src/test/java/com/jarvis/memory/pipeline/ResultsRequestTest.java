@@ -19,6 +19,7 @@ class ResultsRequestTest {
         assertTrue(ResultsRequest.matches("pokaż wyniki", false));
         assertTrue(ResultsRequest.matches("Podaj mi te dane", false));
         assertTrue(ResultsRequest.matches("show me the results", false));
+        assertTrue(ResultsRequest.matches("pokaż odpowiedź", false), "word ending in a Polish letter");
     }
 
     @Test

@@ -13,7 +13,7 @@ final class ResultsRequest {
     private static final Pattern ACCEPT = Pattern.compile(
             "^(?:no\\s+)?(?:" + YES_WORDS + ")(?:[\\s,!.]+(?:" + YES_WORDS + "|je|to|wszystko|wyniki|dane|them|it|the\\s+results|teraz|now))*[\\s.!]*$");
     private static final Pattern EXPLICIT = Pattern.compile(
-            "^(?:(?:pokaż|pokaz|podaj|wyświetl|wyswietl|daj|przedstaw)(?:\\s+mi)?\\s+(?:te\\s+|tę\\s+|gotowe\\s+|już\\s+|juz\\s+)*(?:wyniki|dane|odpowied[zź]|rezultaty)"
+            "(?U)^(?:(?:pokaż|pokaz|podaj|wyświetl|wyswietl|daj|przedstaw)(?:\\s+mi)?\\s+(?:te\\s+|tę\\s+|gotowe\\s+|już\\s+|juz\\s+)*(?:wyniki|dane|odpowied[zź]|rezultaty)"
                     + "|show(?:\\s+me)?\\s+(?:the\\s+)?(?:results|answer|data))\\b.*");
 
     static boolean matches(String message, boolean replyToOffer) {
