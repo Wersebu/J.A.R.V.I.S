@@ -276,7 +276,10 @@ final class DeliverableValidator {
         boolean alphabetic = token.chars().allMatch(Character::isLetter);
         if (alphabetic && token.length() >= 4) return haystack.stream().anyMatch(word -> word.startsWith(token) && word.length() <= token.length() + 4
                 // Inflected forms change endings ("Warszawa" / "warszawie" / "Warszawy"): share all but the last two letters.
-                || token.length() >= 5 && Math.abs(word.length() - token.length()) <= 3 && commonPrefix(word, token) >= Math.max(4, token.length() - 2));
+                || token.length() >= 5 && Math.abs(word.length() - token.length()) <= 3 && commonPrefix(word, token) >= Math.max(4, token.length() - 2)
+                // Cross-language spelling of the same stem ("British" / "brytyjskiego", "Warsaw" / "warszawie").
+                || token.length() >= 5 && word.length() >= 5 && stem(word).startsWith(stem(token).substring(0, Math.min(4, stem(token).length())))
+                        && stem(token).length() >= 4);
         return false;
     }
 
@@ -284,6 +287,11 @@ final class DeliverableValidator {
         int n = Math.min(a.length(), b.length()), i = 0;
         while (i < n && a.charAt(i) == b.charAt(i)) i++;
         return i;
+    }
+
+    /** Spelling skeleton shared by Polish and English forms of a name; used only for 4-letter stem matching. */
+    private static String stem(String word) {
+        return word.replace("sz", "sh").replace("cz", "ch").replace('y', 'i').replace('j', 'i').replace('w', 'v');
     }
 
     private static String fold(String value) {

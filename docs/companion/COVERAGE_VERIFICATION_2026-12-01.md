@@ -52,3 +52,15 @@ Na czas weryfikacji `aggregationState` pozostaje `WAITING`.
 - `jarvis-memory`: `ConversationDuringDelegationTest` (kompaktowa ponowna próba, komunikat zamiast błędu, anulowanie).
 - `jarvis-api`: `CoverageVerificationTest` (parsowanie werdyktu, braki deterministyczne, autoryzacja bez rundy,
   limit 3, scenariusz kuny end-to-end w `CompanionTasks`: 3 agentów → weryfikacja → 4. agent → jedna synteza z `coverage`).
+
+## 5. Routing — incydent 15:28 / 15:31 (logi produkcyjne)
+- 15:28: walidator nazw odrzucił „British pound” (tłumaczenie „funta brytyjskiego”) dwa razy → 2 z 3 prób zużyte na fałszywy alarm.
+  Naprawa: `DeliverableValidator.present` akceptuje wspólny 4-literowy rdzeń po ujednoliceniu pisowni PL/EN
+  (y/j→i, w→v, sz→sh, cz→ch) dla słów ≥5 liter („British”/„brytyjskiego”, „Warsaw”/„warszawie”); wymyślona marka
+  („Volkswagen”) nadal wykrywana. Jednorazowe podpowiedzi (encje, nazwy, pominięte identyfikatory) rzucają
+  `SemanticOrchestrator.Reconsider` i **nie zużywają** limitu 3 prób naprawy treści.
+- 15:31: NATIVE_TOOL padł na `peg-native OUTPUT_PARSE_ERROR`, Core przełączył na JSON_SCHEMA, którego konfiguracja nie
+  deklaruje (`CAPABILITY_REQUIRED: STRUCTURED_OUTPUT`) i spalił na nim wszystkie 3 próby bez wywołania modelu; PLAIN_JSON
+  nigdy nie był użyty. Naprawa: `nextMode` pomija JSON_SCHEMA bez zadeklarowanego STRUCTURED_OUTPUT, a
+  `CAPABILITY_REQUIRED` jest traktowane jak awaria trybu (natychmiastowe przejście do następnego), nie jak próba treści.
+- Testy: `RoutingProtocolRecoveryTest` (+4: sekwencja 15:28, 15:31, odmowa capability, podpowiedzi nie zużywają prób).

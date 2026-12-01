@@ -103,7 +103,7 @@ class RoutingProtocolRecoveryTest {
 
         assertEquals("DELEGATE", outcome.action());
         assertEquals(2, nativeCalls.get(), "one corrective retry with feedback, then the mode is abandoned");
-        assertEquals(2, schemaCalls.get());
+        assertEquals(0, schemaCalls.get(), "JSON_SCHEMA is skipped: STRUCTURED_OUTPUT is not declared (production: CAPABILITY_REQUIRED)");
         assertEquals(1, plainCalls.get());
         @SuppressWarnings("unchecked") var agents = (org.mockito.ArgumentCaptor<List<AutonomousOrchestration.Agent>>) (Object) org.mockito.ArgumentCaptor.forClass(List.class);
         verify(tasks).submitOrchestration(anyString(), anyString(), anyString(), anyString(), agents.capture(), anySet(), eq(false));
@@ -117,7 +117,7 @@ class RoutingProtocolRecoveryTest {
         // Negotiated per configuration: the next request starts with the working mode.
         engine.orchestrate("owner", "conversation", "next-request", AutonomousOrchestration.Context.current(REQUEST), brain);
         assertEquals(2, nativeCalls.get());
-        assertEquals(2, schemaCalls.get());
+        assertEquals(0, schemaCalls.get());
         assertEquals(2, plainCalls.get());
     }
 
@@ -129,7 +129,7 @@ class RoutingProtocolRecoveryTest {
         var failure = assertThrows(IllegalStateException.class, () -> engine.orchestrate("owner", "c", "r", AutonomousOrchestration.Context.current(REQUEST), brain));
         assertTrue(GenerationProtocolFailure.of(failure).isPresent(), "the typed cause is preserved for diagnostics");
         verify(provider, times(2)).toolChat(any(), anyList(), anyList(), any());
-        verify(provider, times(4)).streamChat(any(), anyList(), anyList(), anyMap(), any(), any());
+        verify(provider, times(2)).streamChat(any(), anyList(), anyList(), anyMap(), any(), any());
         verify(tasks, never()).submitOrchestration(anyString(), anyString(), anyString(), anyString(), anyList(), anySet(), anyBoolean());
     }
 
@@ -146,5 +146,76 @@ class RoutingProtocolRecoveryTest {
         });
         assertEquals("DELEGATE", engine.orchestrate("owner", "c", "r2", AutonomousOrchestration.Context.current(REQUEST), brain).action());
         assertEquals(2, plain.get(), "a truncated/invalid decision is never completed by Core; it is repaired by the model and revalidated");
+    }
+
+    private String englishDecision(String intent, List<String> gbpEntities) throws Exception {
+        var units = List.of(
+                Map.of("subject", "weather", "name", "weather-warsaw-tomorrow", "goal", "Retrieve tomorrow's weather forecast for Warsaw", "families", List.of("weather"), "requiresResearch", false, "sources", "PUBLIC", "entities", List.of("Warsaw", "tomorrow")),
+                Map.of("subject", "exchange-gbp", "name", "exchange-gbp", "goal", "Retrieve current exchange rate for British pound against local currency", "families", List.of("exchange"), "requiresResearch", false, "sources", "PUBLIC", "entities", gbpEntities),
+                Map.of("subject", "calendar", "name", "calendar-tomorrow", "goal", "Retrieve tomorrow's calendar events", "families", List.of("calendar"), "requiresResearch", false, "sources", "PRIVATE", "entities", List.of("tomorrow")));
+        return mapper.writeValueAsString(Map.of("currentIntent", intent, "relation", "NEW", "action", "DELEGATE", "answer", "",
+                "families", List.of("weather", "exchange", "calendar"), "operations", List.of(), "deliverables", units));
+    }
+
+    /** Production 2026-12-01 15:28: "British pound" (from "funta brytyjskiego") was rejected twice as an invented name. */
+    @Test
+    void translatedNamesAreGroundedInTheUsersPolishWording() throws Exception {
+        var engine = engine();
+        String decision = englishDecision("Retrieve tomorrow's weather forecast for Warsaw, the exchange rate for the British pound, and calendar events.", List.of("British pound", "GBP"));
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenReturn(new ModelResponse("", "", List.of(new ModelToolCall("1", "orchestration__decide", mapper.readValue(decision, Map.class))), "tool_calls", new ModelUsage(5055, 479, 5534)));
+        assertEquals("DELEGATE", engine.orchestrate("owner", "c", "15-28", AutonomousOrchestration.Context.current(REQUEST), brain).action());
+        verify(provider, times(1)).toolChat(any(), anyList(), anyList(), any());
+        assertTrue(DeliverableValidator.ungroundedNames("Rate of the British pound in Warsaw", REQUEST).isEmpty());
+        assertEquals(List.of("Volkswagen"), DeliverableValidator.ungroundedNames("Check the Volkswagen price in Warsaw", REQUEST), "an invented brand is still caught");
+    }
+
+    /** Production 2026-12-01 15:31: native peg-native failure, then three attempts burned on unsupported JSON_SCHEMA. */
+    @Test
+    void unsupportedStructuredOutputIsSkippedAndPlainJsonRoutes() throws Exception {
+        var engine = engine();
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenThrow(new ProtocolError("OUTPUT_PARSE_ERROR", "The model produced output that does not match the expected peg-native format"));
+        String decision = decision();
+        when(provider.streamChat(any(), anyList(), anyList(), anyMap(), any(), any())).thenAnswer(i -> {
+            Map<?, ?> schema = i.getArgument(3);
+            if (!schema.isEmpty()) throw new AIProviderException("CAPABILITY_REQUIRED: STRUCTURED_OUTPUT");
+            return text(decision);
+        });
+        assertEquals("DELEGATE", engine.orchestrate("owner", "c", "15-31", AutonomousOrchestration.Context.current(REQUEST), brain).action());
+        verify(provider, never()).streamChat(any(), anyList(), anyList(), argThat(m -> m != null && !m.isEmpty()), any(), any());
+    }
+
+    /** An engine that refuses a mode with CAPABILITY_REQUIRED moves on instead of burning every attempt. */
+    @Test
+    void capabilityRefusalIsAModeFailureNotAContentAttempt() throws Exception {
+        var engine = engine();
+        var inference = mock(InferenceControl.class);
+        when(inference.selection()).thenReturn(new InferenceControl.Selection("cfg", "llamacpp", brain.model(), Map.of("declaredCapabilities", List.of("TOOLS", "STRUCTURED_OUTPUT"))));
+        ReflectionTestUtils.setField(engine, "inference", inference);
+        String decision = decision();
+        var schemaCalls = new AtomicInteger();
+        when(provider.streamChat(any(), anyList(), anyList(), anyMap(), any(), any())).thenAnswer(i -> {
+            Map<?, ?> schema = i.getArgument(3);
+            if (!schema.isEmpty()) { schemaCalls.incrementAndGet(); throw new AIProviderException("CAPABILITY_REQUIRED: STRUCTURED_OUTPUT"); }
+            throw new AssertionError("native tool mode is next");
+        });
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenReturn(new ModelResponse("", "", List.of(new ModelToolCall("1", "orchestration__decide", mapper.readValue(decision, Map.class))), "tool_calls", new ModelUsage(1, 1, 2)));
+        assertEquals("DELEGATE", engine.orchestrate("owner", "c", "cap", AutonomousOrchestration.Context.current(REQUEST), brain).action());
+        assertEquals(1, schemaCalls.get());
+    }
+
+    /** Grounding hints are one-shot each and must not consume the bounded content-repair attempts. */
+    @Test
+    void groundingReconsiderationDoesNotConsumeRepairAttempts() throws Exception {
+        var engine = engine();
+        String invented = englishDecision("Check the Volkswagen dealer and weather in Warsaw", List.of("GBP"));
+        String broken = "{\"action\":\"DELEGATE\",\"families\":[\"unknown_family\"]}";
+        String valid = decision();
+        var calls = new AtomicInteger();
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenAnswer(i -> {
+            String json = switch (calls.incrementAndGet()) { case 1 -> invented; case 2, 3 -> broken; default -> valid; };
+            return new ModelResponse("", "", List.of(new ModelToolCall("1", "orchestration__decide", mapper.readValue(json, Map.class))), "tool_calls", new ModelUsage(1, 1, 2));
+        });
+        assertEquals("DELEGATE", engine.orchestrate("owner", "c", "hints", AutonomousOrchestration.Context.current(REQUEST), brain).action());
+        assertEquals(4, calls.get());
     }
 }

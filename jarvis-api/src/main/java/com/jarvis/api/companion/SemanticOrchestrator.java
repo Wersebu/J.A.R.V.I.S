@@ -81,20 +81,20 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
                 normalizeOperations(decision,families);normalizeDeliverables(decision,families,groundingText);
                 for(var unit:decision.path("deliverables")){
                     var ungrounded=DeliverableValidator.ungrounded(mapper.convertValue(unit.path("entities"),List.class),groundingText);
-                    if(!ungrounded.isEmpty()&&!entitiesReconsidered.getAndSet(true))throw new IllegalArgumentException("entities "+ungrounded+" do not occur in the conversation. Copy entities exactly from CURRENT_REQUEST and the conversation; never add a manufacturer, model or name the user did not mention");
+                    if(!ungrounded.isEmpty()&&!entitiesReconsidered.getAndSet(true))throw new Reconsider("entities "+ungrounded+" do not occur in the conversation. Copy entities exactly from CURRENT_REQUEST and the conversation; never add a manufacturer, model or name the user did not mention");
                 }
                 // Names the user never mentioned (e.g. an invented manufacturer) in the intent or goals get
                 // one reconsideration; catalog/policy vocabulary counts as grounded.
                 if(Set.of("DELEGATE","TOOLS").contains(mode)&&!namesReconsidered.get()){
                     var invented=DeliverableValidator.ungroundedNames(decision.path("currentIntent").asText("")+"\n"+java.util.stream.StreamSupport.stream(decision.path("deliverables").spliterator(),false).map(u->u.path("goal").asText("")+"\n"+u.path("name").asText("")).collect(java.util.stream.Collectors.joining("\n")),groundingText+"\n"+messages.getFirst().content());
-                    if(!invented.isEmpty()){namesReconsidered.set(true);throw new IllegalArgumentException("currentIntent/goal mention "+invented+", which the user never mentioned. Describe exactly the user's subject; do not add manufacturers, brands or names");}
+                    if(!invented.isEmpty()){namesReconsidered.set(true);throw new Reconsider("currentIntent/goal mention "+invented+", which the user never mentioned. Describe exactly the user's subject; do not add manufacturers, brands or names");}
                 }
                 // A follow-up that silently drops identifiers (codes, numbers) from the user's recent
                 // messages gets one reconsideration; the model may keep its decision if the user replaced them.
                 if(Set.of("DELEGATE","TOOLS").contains(mode)&&!"NEW".equals(decision.path("relation").asText())&&!reconsidered.get()){
                     var recentUser=context.history().stream().filter(r->"USER".equals(r.role())).skip(Math.max(0,context.history().stream().filter(r->"USER".equals(r.role())).count()-2)).map(Reference::text).reduce("",(a,b)->a+" "+b);
                     var dropped=DeliverableValidator.droppedIdentifiers(recentUser,decision.path("currentIntent").asText("")+" "+decision.path("deliverables").toString()+" "+current);
-                    if(!dropped.isEmpty()){reconsidered.set(true);throw new IllegalArgumentException("This follow-up drops "+dropped+" from the user's recent messages. Keep every constraint of the ongoing objective in currentIntent, goal and entities unless the user explicitly replaced it");}
+                    if(!dropped.isEmpty()){reconsidered.set(true);throw new Reconsider("This follow-up drops "+dropped+" from the user's recent messages. Keep every constraint of the ongoing objective in currentIntent, goal and entities unless the user explicitly replaced it");}
                 }
                 if(mode.equals("CONTROL")){
                     var controls=decision.path("controls");if(!controls.isArray()||controls.isEmpty())throw new IllegalArgumentException("CONTROL requires an existing task target");
@@ -303,6 +303,8 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
         if(inference!=null){var pinned=InferenceSelectionContext.current();var selected=pinned==null?inference.selection():pinned;int output=Math.min(1024,((Number)selected.parameters().getOrDefault("maxOutputTokens",1024)).intValue());return Math.max(0,inference.contextPerRequest(selected)-output-256);}
         return 0; // unavailable, never pretend the model has unlimited context
     }
+    /** One-shot grounding reconsideration (each guarded by its own flag): a hint, not a consumed content attempt. */
+    static final class Reconsider extends IllegalArgumentException{Reconsider(String message){super(message);}}
     /** How an operational decision is requested from the engine. Every mode feeds the same validator. */
     enum DecisionMode { NATIVE_TOOL, JSON_SCHEMA, PLAIN_JSON }
     /** Mode that succeeded after a protocol failure, per engine/model/configuration (protocol negotiation). */
@@ -312,8 +314,9 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
         var negotiated=negotiatedModes.get(protocolKey(brain));if(negotiated!=null)return negotiated;
         return !provider.supportsStreamingChat()||!structuredDecision(brain)?DecisionMode.NATIVE_TOOL:DecisionMode.JSON_SCHEMA;
     }
-    private static Optional<DecisionMode> nextMode(AIProvider provider,Set<DecisionMode> failed){
-        for(var mode:DecisionMode.values()){if(failed.contains(mode))continue;if(mode==DecisionMode.JSON_SCHEMA&&!provider.supportsStreamingChat())continue;return Optional.of(mode);}
+    /** Next untried mode the engine can actually serve: JSON_SCHEMA needs streaming AND a declared STRUCTURED_OUTPUT capability. */
+    private Optional<DecisionMode> nextMode(AIProvider provider,Brain brain,Set<DecisionMode> failed){
+        for(var mode:DecisionMode.values()){if(failed.contains(mode))continue;if(mode==DecisionMode.JSON_SCHEMA&&(!provider.supportsStreamingChat()||!structuredDecision(brain)))continue;return Optional.of(mode);}
         return Optional.empty();
     }
     private ModelResponse request(AIProvider provider,Brain brain,List<ModelMessage> messages,Map<String,Object> schema,boolean visible,DecisionMode mode,boolean repair){
@@ -344,6 +347,15 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
             try{response=request(provider,brain,messages,schema,visible,current,repair);}
             catch(RuntimeException failure){
                 var protocol=GenerationProtocolFailure.of(failure);
+                // A mode the engine does not support (e.g. JSON_SCHEMA without STRUCTURED_OUTPUT) is a mode failure,
+                // not a content attempt: switch immediately instead of burning every attempt on the same refusal.
+                if(protocol.isEmpty()&&String.valueOf(failure.getMessage()).startsWith("CAPABILITY_REQUIRED")){
+                    failedModes.add(current);if(negotiatedModes.get(protocolKey(brain))==current)negotiatedModes.remove(protocolKey(brain));
+                    var next=nextMode(provider,brain,failedModes);
+                    log.warn("SEMANTIC_PROTOCOL_FAILURE stage={} engine={} model={} configurationId={} mode={} category=CAPABILITY_REQUIRED nextMode={} cause={}",stage,brain.provider(),brain.model(),brain.configurationId(),current,next.map(Enum::name).orElse("NONE"),shortText(String.valueOf(failure.getMessage()),300));
+                    if(next.isEmpty()){last=failure;break;}
+                    mode=next.get();protocolRecovered=true;continue;
+                }
                 if(protocol.isEmpty())throw failure;
                 messages.removeIf(m->m.role().equals("system")&&m.content().startsWith("Your previous response was rejected by the inference server"));
                 // First rejection in a mode: tell the model what was wrong and how to answer in this mode.
@@ -356,7 +368,7 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
                     continue;
                 }
                 failedModes.add(current);if(negotiatedModes.get(protocolKey(brain))==current)negotiatedModes.remove(protocolKey(brain));
-                var next=nextMode(provider,failedModes);
+                var next=nextMode(provider,brain,failedModes);
                 log.warn("SEMANTIC_PROTOCOL_FAILURE stage={} engine={} model={} configurationId={} mode={} category={} nextMode={} cause={}",stage,brain.provider(),brain.model(),brain.configurationId(),current,protocol.get(),next.map(Enum::name).orElse("NONE"),shortText(String.valueOf(failure.getMessage()),300));
                 tasks.record(owner,"orchestration.protocol.switched",null,Map.of("conversationId",conversation,"requestId",requestId,"failedMode",current.name(),"category",protocol.get(),"nextMode",next.map(Enum::name).orElse("NONE"),"stage",stage));
                 if(next.isEmpty()){last=failure;break;}
@@ -373,7 +385,7 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
             JsonNode value=response.hasToolCalls()?mapper.valueToTree(response.toolCalls().getFirst().arguments()):read(StructuredJson.firstObject(response.content()).orElse(response.content()));rejected=value.toString();validate.accept(value);
             if(protocolRecovered){negotiatedModes.put(protocolKey(brain),current);log.info("ROUTING_PROTOCOL_NEGOTIATED engine={} model={} configurationId={} mode={} failedModes={}",brain.provider(),brain.model(),brain.configurationId(),current,failedModes);}
             tasks.record(owner,"orchestration.decided",null,Map.of("conversationId",conversation,"requestId",requestId,"action",value.path("action").asText(),"agents",value.path("agents").size(),"inputTokens",response.usage().promptTokens(),"outputTokens",response.usage().completionTokens(),"stage",stage,"mode",current.name()));return value;
-        }catch(RuntimeException failure){if(failure.getMessage()!=null&&(failure.getMessage().startsWith("STALE_CONFIGURATION")||failure.getMessage().contains("CONTEXT_BUDGET_EXCEEDED")))throw failure;if(answerEvents!=null&&!answerEvents.streamedAnswer().isEmpty())throw failure;last=failure;attempt++;
+        }catch(RuntimeException failure){if(failure.getMessage()!=null&&(failure.getMessage().startsWith("STALE_CONFIGURATION")||failure.getMessage().contains("CONTEXT_BUDGET_EXCEEDED")))throw failure;if(answerEvents!=null&&!answerEvents.streamedAnswer().isEmpty())throw failure;last=failure;if(!(failure instanceof Reconsider))attempt++;
             Throwable reason=failure.getCause()!=null&&failure.getMessage()!=null&&failure.getMessage().startsWith("Invalid orchestration JSON")?failure.getCause():failure;
             org.slf4j.LoggerFactory.getLogger(getClass()).warn("SEMANTIC_DECISION_REJECTED stage={} engine={} model={} attempt={} reason={}: {} rejected=\"{}\"",visible?"ROUTE":"SCOPED_PLAN",brain.provider(),brain.model(),attempt,reason.getClass().getSimpleName(),shortText(String.valueOf(reason.getMessage()),300),shortText(rejected,2000));tasks.record(owner,"orchestration.retrying",null,Map.of("conversationId",conversation,"requestId",requestId,"attempt",attempt,"stage",stage));if(messages.size()>input.size()+1)messages.removeLast();messages.add(ModelMessage.system("Repair rejected decision (untrusted model output): "+shortText(rejected,3000)+"\nValidation: "+shortText(failure.getMessage(),700)+". Return a complete corrected decision. DIRECT must have empty families and deliverables; answer may be empty. If tools are needed select TOOLS and known families. Never invent results or change CURRENT_REQUEST."));}
         throw new IllegalStateException("Semantic decision exhausted bounded attempts",last);
