@@ -65,7 +65,7 @@ class LlamaCppInferenceEngineTest {
   var budgets=new com.jarvis.ollama.ContextBudgetService(new com.jarvis.ollama.AiContextProperties(24576,2048,0),new com.jarvis.ollama.InferenceProfileRegistry(new org.springframework.mock.env.MockEnvironment()),null);budgets.engines(controls);engine.budgets(budgets);
   var messages=List.of(ModelMessage.system("i".repeat(9919)+"s".repeat(8237)+"g".repeat(128)),ModelMessage.system("p".repeat(247)),ModelMessage.user("yo"),ModelMessage.system("e".repeat(181)));
   var tool=new NativeToolDefinition("conversation__answer","Deliver the final answer only",Map.of("type","object","properties",Map.of("answer",Map.of("type","string")),"required",List.of("answer"),"additionalProperties",false));
-  assertThat(engine.toolChat(brain,messages,List.of(tool),AIJobType.CHAT).content()).isEqualTo("hello");assertThat(request.get().path("max_tokens").asInt()).isEqualTo(1240);assertThat(request.get().path("messages").get(0).path("content").asText()).isEqualTo(messages.getFirst().content());
+  assertThat(engine.toolChat(brain,messages,List.of(tool),AIJobType.CHAT).content()).isEqualTo("hello");assertThat(request.get().path("max_tokens").asInt()).isEqualTo(1240);assertThat(request.get().path("messages").get(0).path("content").asText()).startsWith(messages.getFirst().content());
   engine.chat(brain,"Next message");assertThat(request.get().path("max_tokens").asInt()).isEqualTo(2048);assertThat(calls).hasValue(2);
  }
  @Test void sseFailureAfterReasoningIsCorrelatedAndNeverRetried()throws Exception{

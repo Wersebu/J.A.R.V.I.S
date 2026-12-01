@@ -7,10 +7,18 @@ import java.security.MessageDigest;
 import java.util.*;
 
 /** Safe projection of a vendor error; raw frames and request text are never retained in the exception. */
-public final class LlamaBackendError extends AIProviderException {
+public final class LlamaBackendError extends AIProviderException implements com.jarvis.common.ai.GenerationProtocolFailure {
     private final Map<String,Object> details;
     private LlamaBackendError(Map<String,Object> details){super("BACKEND_ERROR: "+details);this.details=Map.copyOf(details);}
+    private LlamaBackendError(String prefix,Map<String,Object> details){super(prefix+details);this.details=Map.copyOf(details);}
     public Map<String,Object> details(){return details;}
+    @Override public String category(){return String.valueOf(details.getOrDefault("category","BACKEND_ERROR"));}
+    /** Non-200 response body, typed like an in-stream error frame (message prefix kept for compatibility). */
+    static LlamaBackendError http(int status,JsonNode body,List<String> requestText){
+        var frame=body!=null&&body.has("error")?body:new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode().put("error","");
+        var details=new LinkedHashMap<String,Object>(from(frame,requestText).details);details.remove("message");details.put("httpStatus",status); // HTTP bodies keep only typed, non-textual fields
+        return new LlamaBackendError("BACKEND_HTTP_"+status+": ",details);
+    }
     static LlamaBackendError from(JsonNode frame,List<String> requestText){
         JsonNode error=frame.path("error");String original=error.isTextual()?error.asText():error.path("message").asText("");
         var safe=new LinkedHashMap<String,Object>();safe.put("category",category(original));
@@ -32,6 +40,9 @@ public final class LlamaBackendError extends AIProviderException {
         if(text.contains("context")||text.contains("n_ctx"))return "CONTEXT_ERROR";
         if(text.contains("schema")||text.contains("grammar"))return "SCHEMA_ERROR";
         if(text.contains("tool")||text.contains("function")||text.contains("harmony"))return "TOOL_PROTOCOL_ERROR";
+        // Chat-output parsers (e.g. llama.cpp PEG/native tool-call formats) reject generated text that does
+        // not match the format implied by the active template and request mode. Not a content error.
+        if(text.contains("peg")||text.contains("does not match the expected")||text.contains("failed to parse")||text.contains("parse error"))return "OUTPUT_PARSE_ERROR";
         if(text.contains("slot"))return "SLOT_ERROR";
         return "BACKEND_ERROR";
     }

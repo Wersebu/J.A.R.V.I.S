@@ -32,7 +32,12 @@ public class AutonomousOrchestrationStage implements PipelineStage {
                 :failure.getClass().getSimpleName().equals("ResponseStatusException")&&message.contains("429")?"ADMISSION_UNAVAILABLE":"ORCHESTRATION_FAILED";
             Throwable cause=failure.getCause()==null?failure:failure.getCause();
             org.slf4j.LoggerFactory.getLogger(getClass()).warn("SEMANTIC_CLASSIFICATION_FAILED stage={} engine={} model={} code={} cause={}: {} fallback=conversation-only",name(),context.brain().provider(),context.brain().model(),code,cause.getClass().getSimpleName(),cause.getMessage(),failure);
-            return context.withMetadata("semanticConversationOnly",true).withMetadata("semanticClassificationFailed",true).withMetadata("semanticFailureCode",code);
+            var failed=context.withMetadata("semanticConversationOnly",true).withMetadata("semanticClassificationFailed",true).withMetadata("semanticFailureCode",code);
+            // Capability awareness must not depend on a successful classification: a failed router call
+            // says nothing about Gmail, Calendar, weather or exchange availability.
+            try{failed=failed.withMetadata("companionState",orchestrator.conversationState(CurrentUserContext.requiredUserId(),context.conversationId()));}
+            catch(RuntimeException unavailable){org.slf4j.LoggerFactory.getLogger(getClass()).warn("CAPABILITY_CONTEXT_UNAVAILABLE stage={} cause={}",name(),unavailable.toString());}
+            return failed;
         }
         if(outcome.action().equals("LEGACY"))return context;
         var next=context.withMetadata("companionState",orchestrator.conversationState(CurrentUserContext.requiredUserId(),context.conversationId())).withMetadata("orchestrationReferences",references).withMetadata("semanticOrchestration",true).withMetadata("orchestrationAction",outcome.action()).withMetadata("resolvedIntent",outcome.resolvedIntent());

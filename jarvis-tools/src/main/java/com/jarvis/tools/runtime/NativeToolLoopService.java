@@ -834,6 +834,14 @@ public class NativeToolLoopService {
                 if(exception.getMessage()!=null&&exception.getMessage().contains("CONTEXT_BUDGET_EXCEEDED")){
                     if(offered.removeIf(tool->tool.name().startsWith("presentation__"))){
                         publish(request,CognitiveEventType.EXECUTION_TRACE,"OPTIONAL_PRESENTATION_DEFERRED","Optional presentation omitted to preserve executable context",null,step,Map.of("reason","PHYSICAL_CONTEXT_BUDGET"));step--;continue;
+                    }
+                    // Planning is optional scaffolding until a plan exists; executable capabilities take precedence.
+                    if(!planTouchedThisLoop(steps)&&offered.removeIf(tool->tool.name().startsWith("taskplan__")||tool.name().startsWith("plan__"))){
+                        publish(request,CognitiveEventType.EXECUTION_TRACE,"OPTIONAL_PLANNING_DEFERRED","Optional planning tools omitted to preserve executable context",null,step,Map.of("reason","PHYSICAL_CONTEXT_BUDGET"));step--;continue;
+                    }
+                    // A specialized variant is deferred before the general search/read pair it builds on.
+                    if(results.stream().noneMatch(r->"SEARCH_MARKETPLACE".equalsIgnoreCase(r.operation()))&&offered.stream().anyMatch(t->t.name().equals(ResearchProtocol.SEARCH))&&offered.removeIf(tool->tool.name().equals("web__search_marketplace"))){
+                        publish(request,CognitiveEventType.EXECUTION_TRACE,"OPTIONAL_SPECIALIZED_TOOL_DEFERRED","Specialized marketplace search omitted; general web search remains",null,step,Map.of("reason","PHYSICAL_CONTEXT_BUDGET"));step--;continue;
                     }return contextLimitedAnswer(request,messages,steps,results,started,step,maxCalls);
                 }
 

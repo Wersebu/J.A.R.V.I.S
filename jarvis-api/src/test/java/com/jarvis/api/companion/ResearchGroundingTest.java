@@ -141,6 +141,13 @@ class ResearchGroundingTest {
         assertTrue(DeliverableValidator.ungrounded(List.of("Audi A8 D3", "6.0 L W12"), "a to samo tylko audi a8 d3? silnik 6,0 w12").isEmpty());
     }
 
+    @Test void inventedNamesInIntentAreDetectedButCatalogVocabularyIsNot() {
+        String conversation = "co mi powiesz o silniku 6.0 w12?";
+        assertEquals(List.of("Mercedes", "Benz"), DeliverableValidator.ungroundedNames("search the internet for the 6.0 W12 engine used in Mercedes-Benz vehicles", conversation));
+        assertTrue(DeliverableValidator.ungroundedNames("Search the user's Knowledge Vault for the W12", conversation + " Knowledge Vault").isEmpty());
+        assertTrue(DeliverableValidator.droppedIdentifiers("co mi powiesz o silniku 6.0 w12?", "information on Audi A8 D3").containsAll(List.of("6.0", "w12")));
+    }
+
     @Test void asteriskCorrectionIsComputedAgainstTheUsersOwnPreviousMessage() {
         var history = List.of(new AutonomousOrchestration.Reference("conversation", "USER", "q1", "sprawdź w sioeci"),
                 new AutonomousOrchestration.Reference("conversation", "ASSISTANT", "q1", "Nie mam dostępu do systemu SIOECI."));

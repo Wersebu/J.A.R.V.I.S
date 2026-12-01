@@ -35,6 +35,20 @@ public class BackendTokenizer {
         if(!schema.isEmpty())chat.put("response_format",Map.of("type","json_schema","json_schema",Map.of("name","response","strict",true,"schema",schema)));
         return measure(chat);
     }
+    /**
+     * Real capability probe of the resident chat template: does it render a {@code system} message that
+     * follows a user turn? Empty when the server cannot answer (endpoint missing, template rejects the
+     * shape), which callers must treat as "not rendered".
+     */
+    public Optional<Boolean> rendersLaterSystemMessages() {
+        try {
+            var probe=List.of(Map.of("role","system","content","JARVIS_PROBE_LEADING"),Map.of("role","user","content","JARVIS_PROBE_USER"),Map.of("role","system","content","JARVIS_PROBE_LATER"));
+            String prompt=post("/apply-template",Map.of("messages",probe)).path("prompt").textValue();
+            if(prompt==null||!prompt.contains("JARVIS_PROBE_USER"))return Optional.empty();
+            return Optional.of(prompt.contains("JARVIS_PROBE_LATER"));
+        } catch(InterruptedException e) { Thread.currentThread().interrupt(); return Optional.empty(); }
+        catch(Exception e) { return Optional.empty(); }
+    }
     public Measurement measure(Map<String,Object> chat) {
         // Template-only counting cannot measure multimodal embeddings.
         if (mapper.valueToTree(chat.get("messages")).toString().contains("image_url")) return new Measurement(null,0,"MULTIMODAL_INPUT");

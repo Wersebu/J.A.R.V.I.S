@@ -209,8 +209,28 @@ final class DeliverableValidator {
         return dropped.stream().filter(t -> dropped.stream().noneMatch(o -> !o.equals(t) && o.contains(".") && java.util.Arrays.asList(o.split("\\.")).contains(t))).toList();
     }
 
+    /**
+     * Mid-sentence capitalized names in {@code text} that occur nowhere in {@code grounding}
+     * (conversation plus the router's own catalog/policy). Sentence-initial words are ignored.
+     */
+    static List<String> ungroundedNames(String text, String grounding) {
+        var known = tokens(grounding);
+        var result = new java.util.LinkedHashSet<String>();
+        for (String sentence : (text == null ? "" : text).split("(?<=[.!?:;])\\s+|\\n")) {
+            String[] words = sentence.strip().split("[^\\p{L}\\p{N}]+");
+            for (int i = 1; i < words.length; i++) {
+                String word = words[i];
+                if (word.length() < 3 || !Character.isUpperCase(word.codePointAt(0)) || word.chars().anyMatch(Character::isDigit) || word.length() <= 4 && word.equals(word.toUpperCase(Locale.ROOT))) continue;
+                if (!present(fold(word), known)) result.add(word);
+            }
+        }
+        return List.copyOf(result);
+    }
+
     static List<String> ungrounded(Object entities, String conversation) {
-        return missing(salientTokens(entities), tokens(conversation));
+        // Short all-caps codes (ISO currency/country codes, acronyms) are legitimate normalizations of user words.
+        Object names = entities instanceof List<?> list ? list.stream().map(e -> String.valueOf(e).replaceAll("(?<![\\p{L}\\p{N}])\\p{Lu}{2,4}(?![\\p{L}\\p{N}])", " ")).toList() : entities;
+        return missing(salientTokens(names), tokens(conversation));
     }
 
     /**
@@ -247,8 +267,16 @@ final class DeliverableValidator {
     private static boolean present(String token, Set<String> haystack) {
         if (haystack.contains(token)) return true;
         boolean alphabetic = token.chars().allMatch(Character::isLetter);
-        if (alphabetic && token.length() >= 4) return haystack.stream().anyMatch(word -> word.startsWith(token) && word.length() <= token.length() + 4);
+        if (alphabetic && token.length() >= 4) return haystack.stream().anyMatch(word -> word.startsWith(token) && word.length() <= token.length() + 4
+                // Inflected forms change endings ("Warszawa" / "warszawie" / "Warszawy"): share all but the last two letters.
+                || token.length() >= 5 && Math.abs(word.length() - token.length()) <= 3 && commonPrefix(word, token) >= Math.max(4, token.length() - 2));
         return false;
+    }
+
+    private static int commonPrefix(String a, String b) {
+        int n = Math.min(a.length(), b.length()), i = 0;
+        while (i < n && a.charAt(i) == b.charAt(i)) i++;
+        return i;
     }
 
     private static String fold(String value) {

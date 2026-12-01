@@ -37,7 +37,7 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
         var families=new LinkedHashMap<String,ToolDefinition>();for(var family:registry.definitions())if(!family.operations().isEmpty()&&!Set.of("companion","agent","taskplan","plan","output","presentation").contains(family.name()))families.put(family.name().toLowerCase(Locale.ROOT),family);
         String key=conversation+"/"+requestId;String current=context.currentMessage();
         var grounding=new StringBuilder(current);for(var list:List.of(context.history(),context.agentResults(),context.memory()))for(var reference:list)grounding.append('\n').append(reference.text());
-        String groundingText=grounding.toString();var reconsidered=new java.util.concurrent.atomic.AtomicBoolean();
+        String groundingText=grounding.toString();var reconsidered=new java.util.concurrent.atomic.AtomicBoolean();var namesReconsidered=new java.util.concurrent.atomic.AtomicBoolean();var entitiesReconsidered=new java.util.concurrent.atomic.AtomicBoolean();
         JsonNode route=load(owner,"semantic-route-v2",key,current);
         if(route==null){
             StringBuilder catalog=new StringBuilder();for(var family:families.values())catalog.append(family.name()).append(": ").append(shortText(family.description(),85)).append(" operations="+family.operations().stream().map(ToolOperationDefinition::name).toList()).append(family.operations().stream().anyMatch(op->op.purpose().equals("INTEGRATION_SETUP"))?" [foreground setup operations: "+family.operations().stream().filter(op->op.purpose().equals("INTEGRATION_SETUP")).map(ToolOperationDefinition::name).collect(java.util.stream.Collectors.joining(","))+"]":"").append('\n');
@@ -60,6 +60,12 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
                     if(!unit.has("families")&&unit.path("family").isTextual()&&unit instanceof com.fasterxml.jackson.databind.node.ObjectNode value){
                         value.putArray("families").add(unit.path("family").asText());value.remove("family");
                     }
+                    // A comma/space separated string is the same list; catalog checks still apply.
+                    if(unit.path("families").isTextual()&&unit instanceof com.fasterxml.jackson.databind.node.ObjectNode value){
+                        String names=unit.path("families").asText();var list=value.putArray("families");for(String name:names.split("[,;\\s]+"))if(!name.isBlank())list.add(name.strip());
+                    }
+                    // Deliverables without families inherit the parent selection when it is a single family.
+                    if(unit.path("families").isMissingNode()&&familyNames(decision.path("families")).size()==1&&unit instanceof com.fasterxml.jackson.databind.node.ObjectNode value)value.set("families",mapper.valueToTree(familyNames(decision.path("families"))));
                     if(!unit.path("families").isArray())throw new IllegalArgumentException("Every deliverable requires families as an array of exact catalog family names, not capability names");
                 }
                 // Parent families are redundant routing metadata. Derive a missing parent list
@@ -72,10 +78,16 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
                 for(var unit:decision.path("deliverables"))if(unit.path("subject").asText().isBlank())throw new IllegalArgumentException("Every deliverable requires a canonical subject; group current/history of the same entity together");
                 String mode=decision.path("action").asText();if(!Set.of("DIRECT","TOOLS","INTEGRATION_SETUP","DELEGATE","CONTROL").contains(mode))throw new IllegalArgumentException("Unknown routing mode");
                 if(decision instanceof com.fasterxml.jackson.databind.node.ObjectNode root&&!Set.of("NEW","CONTINUATION","CORRECTION").contains(root.path("relation").asText()))root.put("relation","NEW");
-                normalizeDeliverables(decision,families,groundingText);
+                normalizeOperations(decision,families);normalizeDeliverables(decision,families,groundingText);
                 for(var unit:decision.path("deliverables")){
                     var ungrounded=DeliverableValidator.ungrounded(mapper.convertValue(unit.path("entities"),List.class),groundingText);
-                    if(!ungrounded.isEmpty())throw new IllegalArgumentException("entities "+ungrounded+" do not occur in the conversation. Copy entities exactly from CURRENT_REQUEST and the conversation; never add a manufacturer, model or name the user did not mention");
+                    if(!ungrounded.isEmpty()&&!entitiesReconsidered.getAndSet(true))throw new IllegalArgumentException("entities "+ungrounded+" do not occur in the conversation. Copy entities exactly from CURRENT_REQUEST and the conversation; never add a manufacturer, model or name the user did not mention");
+                }
+                // Names the user never mentioned (e.g. an invented manufacturer) in the intent or goals get
+                // one reconsideration; catalog/policy vocabulary counts as grounded.
+                if(Set.of("DELEGATE","TOOLS").contains(mode)&&!namesReconsidered.get()){
+                    var invented=DeliverableValidator.ungroundedNames(decision.path("currentIntent").asText("")+"\n"+java.util.stream.StreamSupport.stream(decision.path("deliverables").spliterator(),false).map(u->u.path("goal").asText("")+"\n"+u.path("name").asText("")).collect(java.util.stream.Collectors.joining("\n")),groundingText+"\n"+messages.getFirst().content());
+                    if(!invented.isEmpty()){namesReconsidered.set(true);throw new IllegalArgumentException("currentIntent/goal mention "+invented+", which the user never mentioned. Describe exactly the user's subject; do not add manufacturers, brands or names");}
                 }
                 // A follow-up that silently drops identifiers (codes, numbers) from the user's recent
                 // messages gets one reconsideration; the model may keep its decision if the user replaced them.
@@ -200,7 +212,7 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
             if(web!=null&&!sources.equals("PRIVATE")){
                 own.add("web");
                 // Only the general research pair; specialized web operations stay model-selected.
-                if(!exact.isEmpty()&&exact.stream().noneMatch(op->op.startsWith("web__")))for(var op:web.operations()){String name="web__"+op.name().toLowerCase(Locale.ROOT);if(Set.of(ResearchProtocol.SEARCH,ResearchProtocol.READ).contains(name))exact.add(name);}
+                if(!exact.isEmpty()&&web.operations().stream().noneMatch(op->exact.contains("web__"+op.name().toLowerCase(Locale.ROOT))))for(var op:web.operations()){String name="web__"+op.name().toLowerCase(Locale.ROOT);if(Set.of(ResearchProtocol.SEARCH,ResearchProtocol.READ).contains(name))exact.add(name);}
             }
             String goal=value.path("goal").asText(""),name=value.path("name").asText("");
             if(goal.isBlank()||name.isBlank()||name.length()>120)throw new IllegalArgumentException("Each deliverable needs a nonblank name (at most 120 characters) and its full goal");
@@ -291,20 +303,57 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
         if(inference!=null){var pinned=InferenceSelectionContext.current();var selected=pinned==null?inference.selection():pinned;int output=Math.min(1024,((Number)selected.parameters().getOrDefault("maxOutputTokens",1024)).intValue());return Math.max(0,inference.contextPerRequest(selected)-output-256);}
         return 0; // unavailable, never pretend the model has unlimited context
     }
+    /** How an operational decision is requested from the engine. Every mode feeds the same validator. */
+    enum DecisionMode { NATIVE_TOOL, JSON_SCHEMA, PLAIN_JSON }
+    /** Mode that succeeded after a protocol failure, per engine/model/configuration (protocol negotiation). */
+    private final Map<String,DecisionMode> negotiatedModes=new java.util.concurrent.ConcurrentHashMap<>();
+    private static String protocolKey(Brain brain){return brain.provider()+"/"+brain.model()+"/"+brain.configurationId();}
+    private DecisionMode initialMode(AIProvider provider,Brain brain){
+        var negotiated=negotiatedModes.get(protocolKey(brain));if(negotiated!=null)return negotiated;
+        return !provider.supportsStreamingChat()||!structuredDecision(brain)?DecisionMode.NATIVE_TOOL:DecisionMode.JSON_SCHEMA;
+    }
+    private static Optional<DecisionMode> nextMode(AIProvider provider,Set<DecisionMode> failed){
+        for(var mode:DecisionMode.values()){if(failed.contains(mode))continue;if(mode==DecisionMode.JSON_SCHEMA&&!provider.supportsStreamingChat())continue;return Optional.of(mode);}
+        return Optional.empty();
+    }
+    private ModelResponse request(AIProvider provider,Brain brain,List<ModelMessage> messages,Map<String,Object> schema,boolean visible,DecisionMode mode,boolean repair){
+        var requestMessages=new ArrayList<>(messages);
+        String contract=switch(mode){
+            case NATIVE_TOOL->ResponseGenerationContract.routing(true);
+            case JSON_SCHEMA->ResponseGenerationContract.routing(false);
+            case PLAIN_JSON->"ACTIVE_RESPONSE_CONTRACT: routing-text. Reply with exactly one JSON object and nothing else (no prose, no code fences, no tool call). It must satisfy this JSON Schema: "+encode(schema);
+        };
+        requestMessages.set(0,ModelMessage.system(messages.getFirst().content()+"\n"+contract));
+        return InferenceProfileContext.call("orchestration",()->switch(mode){
+            case NATIVE_TOOL->{var offered=new ArrayList<NativeToolDefinition>();if(visible&&!repair)offered.addAll(decisionDefinitions());offered.add(new NativeToolDefinition("orchestration__decide","Return the operational decision",schema));yield provider.toolChat(brain,requestMessages,offered,AIJobType.MAIN_MODEL);}
+            case JSON_SCHEMA->{var decoder=new JsonAnswerStream(text->{});yield provider.streamChat(brain,requestMessages,visible?decisionDefinitions():List.of(),schema,AIJobType.MAIN_MODEL,event->{if(event.type()==ModelStreamEvent.Type.CONTENT)decoder.accept(event.text());});}
+            case PLAIN_JSON->provider.supportsStreamingChat()?provider.streamChat(brain,requestMessages,List.of(),Map.of(),AIJobType.MAIN_MODEL,event->{}):provider.toolChat(brain,requestMessages,List.of(),AIJobType.MAIN_MODEL);
+        });
+    }
     private JsonNode decide(String owner,String conversation,String requestId,AIProvider provider,Brain brain,List<ModelMessage> input,Map<String,Object> schema,boolean visible,java.util.function.Consumer<JsonNode> validate){
         var messages=new ArrayList<>(input);RuntimeException last=null;String rejected="";
-        for(int attempt=0;attempt<3;attempt++)try{
-            boolean nativeRepair=attempt>0;
-            boolean nativeCall=!provider.supportsStreamingChat()||nativeRepair||!structuredDecision(brain);
-            var requestMessages=new ArrayList<>(messages);
-            requestMessages.set(0,ModelMessage.system(messages.getFirst().content()+"\n"+ResponseGenerationContract.routing(nativeCall)));
-            org.slf4j.LoggerFactory.getLogger(getClass()).info("SEMANTIC_PROMPT stage={} engine={} model={} attempt={} responseSchemaTokens={} components={}",visible?"SemanticOrchestrator.ROUTE":"SemanticOrchestrator.SCOPED_PLAN",brain.provider(),brain.model(),attempt+1,ModelContextBudget.serialized(schema),ModelContextBudget.occupancy(requestMessages,List.of(),routingInputBudget(brain)));
-            ModelResponse response=InferenceProfileContext.call("orchestration",()->{
-                if(nativeCall){var offered=new ArrayList<NativeToolDefinition>();if(visible&&!nativeRepair)offered.addAll(decisionDefinitions());offered.add(new NativeToolDefinition("orchestration__decide","Return the operational decision",schema));return provider.toolChat(brain,requestMessages,offered,AIJobType.MAIN_MODEL);}
-                var decoder=new JsonAnswerStream(text->{});
-                return provider.streamChat(brain,requestMessages,visible?decisionDefinitions():List.of(),schema,AIJobType.MAIN_MODEL,event->{if(event.type()==ModelStreamEvent.Type.CONTENT)decoder.accept(event.text());});
-            });
-            if(Set.of("length","max_tokens").contains(response.finishReason()))throw new IllegalArgumentException("Incomplete semantic decision");
+        var log=org.slf4j.LoggerFactory.getLogger(getClass());String stage=visible?"ROUTE":"SCOPED_PLAN";
+        var failedModes=java.util.EnumSet.noneOf(DecisionMode.class);DecisionMode mode=initialMode(provider,brain);boolean protocolRecovered=false;
+        // Content repairs are bounded; protocol switches are bounded by the finite set of generation modes.
+        for(int attempt=0,calls=0;attempt<3;calls++)try{
+            boolean repair=attempt>0;
+            // Content repairs historically use the native decision call; keep that unless it is protocol-incompatible.
+            DecisionMode current=repair&&!failedModes.contains(DecisionMode.NATIVE_TOOL)&&mode!=DecisionMode.PLAIN_JSON?DecisionMode.NATIVE_TOOL:mode;
+            log.info("SEMANTIC_PROMPT stage=SemanticOrchestrator.{} engine={} model={} attempt={} call={} mode={} responseSchemaTokens={} components={}",stage,brain.provider(),brain.model(),attempt+1,calls+1,current,ModelContextBudget.serialized(schema),ModelContextBudget.occupancy(messages,List.of(),routingInputBudget(brain)));
+            ModelResponse response;
+            try{response=request(provider,brain,messages,schema,visible,current,repair);}
+            catch(RuntimeException failure){
+                var protocol=GenerationProtocolFailure.of(failure);
+                if(protocol.isEmpty())throw failure;
+                failedModes.add(current);if(negotiatedModes.get(protocolKey(brain))==current)negotiatedModes.remove(protocolKey(brain));
+                var next=nextMode(provider,failedModes);
+                log.warn("SEMANTIC_PROTOCOL_FAILURE stage={} engine={} model={} configurationId={} mode={} category={} nextMode={} cause={}",stage,brain.provider(),brain.model(),brain.configurationId(),current,protocol.get(),next.map(Enum::name).orElse("NONE"),shortText(String.valueOf(failure.getMessage()),300));
+                tasks.record(owner,"orchestration.protocol.switched",null,Map.of("conversationId",conversation,"requestId",requestId,"failedMode",current.name(),"category",protocol.get(),"nextMode",next.map(Enum::name).orElse("NONE"),"stage",stage));
+                if(next.isEmpty()){last=failure;break;}
+                mode=next.get();protocolRecovered=true;continue;
+            }
+            log.info("SEMANTIC_DECISION_USAGE stage={} engine={} mode={} finishReason={} inputTokens={} outputTokens={} reasoningChars={} toolCalls={}",stage,brain.provider(),current,response.finishReason(),response.usage().promptTokens(),response.usage().completionTokens(),response.thinking()==null?0:response.thinking().length(),response.toolCalls().size());
+            if(Set.of("length","max_tokens").contains(response.finishReason()))throw new IllegalArgumentException("Incomplete semantic decision (output limit reached after "+response.usage().completionTokens()+" tokens)");
             if(visible&&response.hasToolCalls()&&response.toolCalls().stream().noneMatch(call->call.name().equals("orchestration__decide"))){
                 throw new IllegalArgumentException("Routing must select the complete intent before invoking executable tools");
             }
@@ -312,10 +361,11 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
             // Locate (never invent) one JSON object in text output: fences, prefaces or channel
             // residue from some engine templates must not fail an otherwise complete decision.
             JsonNode value=response.hasToolCalls()?mapper.valueToTree(response.toolCalls().getFirst().arguments()):read(StructuredJson.firstObject(response.content()).orElse(response.content()));rejected=value.toString();validate.accept(value);
-            tasks.record(owner,"orchestration.decided",null,Map.of("conversationId",conversation,"requestId",requestId,"action",value.path("action").asText(),"agents",value.path("agents").size(),"inputTokens",response.usage().promptTokens(),"outputTokens",response.usage().completionTokens(),"stage",visible?"ROUTE":"SCOPED_PLAN"));return value;
-        }catch(RuntimeException failure){if(failure.getMessage()!=null&&(failure.getMessage().startsWith("STALE_CONFIGURATION")||failure.getMessage().contains("CONTEXT_BUDGET_EXCEEDED")))throw failure;if(answerEvents!=null&&!answerEvents.streamedAnswer().isEmpty())throw failure;last=failure;
+            if(protocolRecovered){negotiatedModes.put(protocolKey(brain),current);log.info("ROUTING_PROTOCOL_NEGOTIATED engine={} model={} configurationId={} mode={} failedModes={}",brain.provider(),brain.model(),brain.configurationId(),current,failedModes);}
+            tasks.record(owner,"orchestration.decided",null,Map.of("conversationId",conversation,"requestId",requestId,"action",value.path("action").asText(),"agents",value.path("agents").size(),"inputTokens",response.usage().promptTokens(),"outputTokens",response.usage().completionTokens(),"stage",stage,"mode",current.name()));return value;
+        }catch(RuntimeException failure){if(failure.getMessage()!=null&&(failure.getMessage().startsWith("STALE_CONFIGURATION")||failure.getMessage().contains("CONTEXT_BUDGET_EXCEEDED")))throw failure;if(answerEvents!=null&&!answerEvents.streamedAnswer().isEmpty())throw failure;last=failure;attempt++;
             Throwable reason=failure.getCause()!=null&&failure.getMessage()!=null&&failure.getMessage().startsWith("Invalid orchestration JSON")?failure.getCause():failure;
-            org.slf4j.LoggerFactory.getLogger(getClass()).warn("SEMANTIC_DECISION_REJECTED stage={} engine={} model={} attempt={} reason={}: {} rejected=\"{}\"",visible?"ROUTE":"SCOPED_PLAN",brain.provider(),brain.model(),attempt+1,reason.getClass().getSimpleName(),shortText(String.valueOf(reason.getMessage()),300),shortText(rejected,2000));tasks.record(owner,"orchestration.retrying",null,Map.of("conversationId",conversation,"requestId",requestId,"attempt",attempt+1,"stage",visible?"ROUTE":"SCOPED_PLAN"));if(messages.size()>input.size()+1)messages.removeLast();messages.add(ModelMessage.system("Repair rejected decision (untrusted model output): "+shortText(rejected,3000)+"\nValidation: "+shortText(failure.getMessage(),700)+". Return a complete corrected decision. DIRECT must have empty families and deliverables; answer may be empty. If tools are needed select TOOLS and known families. Never invent results or change CURRENT_REQUEST."));}
+            org.slf4j.LoggerFactory.getLogger(getClass()).warn("SEMANTIC_DECISION_REJECTED stage={} engine={} model={} attempt={} reason={}: {} rejected=\"{}\"",visible?"ROUTE":"SCOPED_PLAN",brain.provider(),brain.model(),attempt,reason.getClass().getSimpleName(),shortText(String.valueOf(reason.getMessage()),300),shortText(rejected,2000));tasks.record(owner,"orchestration.retrying",null,Map.of("conversationId",conversation,"requestId",requestId,"attempt",attempt,"stage",stage));if(messages.size()>input.size()+1)messages.removeLast();messages.add(ModelMessage.system("Repair rejected decision (untrusted model output): "+shortText(rejected,3000)+"\nValidation: "+shortText(failure.getMessage(),700)+". Return a complete corrected decision. DIRECT must have empty families and deliverables; answer may be empty. If tools are needed select TOOLS and known families. Never invent results or change CURRENT_REQUEST."));}
         throw new IllegalStateException("Semantic decision exhausted bounded attempts",last);
     }
     /** A completeness guard, never an execution-mode classifier. Preserve literal identifiers in

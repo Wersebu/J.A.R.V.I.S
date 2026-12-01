@@ -31,6 +31,61 @@ import static org.mockito.Mockito.*;
 class ResearchConversationOllamaLiveTest {
     private static final String MODEL = System.getProperty("jarvis.live.model", "gpt-oss:20b");
 
+    /** Production request 555198e6 (failed on llama.cpp with PEG-native errors) on the original Ollama model. */
+    @Test @Timeout(900)
+    void productionWeatherExchangeCalendarRequestRoutesThreeDeliverables() throws Exception {
+        var json = new ObjectMapper().findAndRegisterModules().disable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+        var report = new LinkedHashMap<String, Object>();
+        report.put("engine", "ollama");
+        report.put("model", MODEL);
+        try {
+            var bus = mock(CognitiveEventBus.class);
+            var config = new OllamaProperties("http://127.0.0.1:11434", MODEL, "10m", true, Set.of());
+            var env = new MockEnvironment().withProperty("jarvis.inference.physical-context-window", "16384");
+            var budgets = new ContextBudgetService(new AiContextProperties(16384, 2048, 0), new InferenceProfileRegistry(env), new ModelMetadataResolver(HttpClient.newHttpClient(), json, config));
+            var capabilities = mock(ActiveModelService.class);
+            when(capabilities.activeModelCapabilities()).thenReturn(Set.of(ModelCapability.THINKING, ModelCapability.TOOLS));
+            var provider = new OllamaProvider(HttpClient.newHttpClient(), json, config, bus, new OllamaRequestCoordinator(true, bus, 1, 0, 32, 0, 600000),
+                    new ModelWarmupRegistry(new ModelStartupProperties()), budgets, new QwenThinkingBudgetProperties(), capabilities);
+            var brain = new Brain(BrainType.FAST, "ollama", MODEL, "Live routing", "", 0, ReasoningLevel.LOW);
+            var registry = mock(ToolRegistry.class);
+            when(registry.definitions()).thenReturn(productionFamilies());
+            var calls = new ArrayList<Map<String, Object>>();
+            var tasks = mock(CompanionTasks.class);
+            var now = java.time.Instant.now();
+            when(tasks.submitOrchestration(anyString(), anyString(), anyString(), anyString(), anyList(), anySet(), eq(false)))
+                    .thenReturn(new CompanionTasks.Task("root", "CONVERSATION", "RUNNING", 50, null, now, now, null, null));
+            var router = new SemanticOrchestrator(List.of(observe(provider, calls)), new NativeToolSchemaMapper(registry), registry, tasks, new InMemoryCompanionStore(), json, true);
+            String message = "podaj pogode na jutro w warszawie kurs horwackiej kuny euro oraz funta brytyjskiego i sprawdź kalendarz";
+            CurrentUserContext.runAs("live-routing", () -> {
+                var outcome = router.orchestrate("live-routing", "conversation", "555198e6-replay", AutonomousOrchestration.Context.current(message), brain);
+                report.put("action", outcome.action());
+                report.put("resolvedIntent", outcome.resolvedIntent());
+                report.put("modelCalls", List.copyOf(calls));
+                assertEquals("DELEGATE", outcome.action(), report.toString());
+                var agents = org.mockito.ArgumentCaptor.forClass(List.class);
+                verify(tasks).submitOrchestration(anyString(), anyString(), anyString(), anyString(), agents.capture(), anySet(), eq(false));
+                var tools = new ArrayList<String>();
+                var planned = new ArrayList<Map<String, Object>>();
+                for (Object value : agents.getValue()) {
+                    var agent = (AutonomousOrchestration.Agent) value;
+                    tools.addAll(agent.tools());
+                    planned.add(Map.of("name", agent.name(), "goal", agent.goal(), "tools", agent.tools(), "contract", agent.contract()));
+                }
+                report.put("agents", planned);
+                assertTrue(tools.contains("weather__forecast"), report.toString());
+                assertTrue(tools.contains("exchange__rate"), report.toString());
+                assertTrue(tools.contains("calendar__list_events"), report.toString());
+                String plannedText = planned.toString().toUpperCase(Locale.ROOT);
+                assertTrue(plannedText.contains("HRK") || plannedText.contains("KUN"), "kuna must be preserved: " + report);
+                assertFalse(plannedText.contains("HUF"), "kuna must not silently become forint: " + report);
+            });
+            report.put("passed", true);
+        } finally {
+            AcceptanceReportFiles.write("routing-555198e6-" + MODEL.replaceAll("[^A-Za-z0-9.-]", "_") + ".json", json.writerWithDefaultPrettyPrinter().writeValueAsString(report) + "\n");
+        }
+    }
+
     @Test @Timeout(1800)
     void productionConversationIsUnderstoodAsOneEvolvingWebResearchObjective() throws Exception {
         var json = new ObjectMapper().findAndRegisterModules().disable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
