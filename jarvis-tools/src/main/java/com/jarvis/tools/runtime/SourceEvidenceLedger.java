@@ -69,6 +69,7 @@ public class SourceEvidenceLedger {
         row.put("tool", tool);
         row.put("operation", request.operation() == null ? "" : request.operation().toUpperCase(Locale.ROOT));
         row.put("success", result.success());
+        row.put("changed", result.changed());
         row.put("retrievedAt", Instant.now().toString());
         row.put("errorCode", result.errorCode() == null ? "" : result.errorCode());
         Object query = request.arguments() == null ? null : request.arguments().get("query");

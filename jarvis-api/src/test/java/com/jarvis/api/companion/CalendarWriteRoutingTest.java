@@ -175,4 +175,19 @@ class CalendarWriteRoutingTest {
         assertTrue(DeliverableValidator.ungroundedNames("Add an event on 26 December, Friday", "zapisz obiad u babci patrycji na 26 grudnia").isEmpty());
         assertEquals(List.of("Volkswagen"), DeliverableValidator.ungroundedNames("Add a Volkswagen event on 26 December", "zapisz obiad na 26 grudnia"));
     }
+
+    /** Production 2026-12-01 19:57: even after the hint the router kept operations empty; the worker had no write operation. */
+    @Test
+    void writeRequestWorkerGetsWriteOperationsEvenWhenRouterLeavesThemOut() throws Exception {
+        var engine = engine();
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenReturn(decision(Map.of("action", "TOOLS", "currentIntent", "Create calendar event obiad u babci patrycji on 26 grudnia", "answer", "", "relation", "NEW",
+                "families", List.of("calendar"), "operations", List.of(), "deliverables", List.of())));
+        when(tasks.submitOrchestration(anyString(), anyString(), anyString(), anyString(), anyList(), anySet(), anyBoolean()))
+                .thenReturn(new CompanionTasks.Task("root", "CONVERSATION", "RUNNING", 50, null, java.time.Instant.now(), java.time.Instant.now(), null, null));
+        engine.orchestrate("owner", "c", "19-57", AutonomousOrchestration.Context.current("zapisz obiad u babci patrycji na 26 grudnia"), brain);
+        @SuppressWarnings("unchecked") var agents = (org.mockito.ArgumentCaptor<List<AutonomousOrchestration.Agent>>) (Object) org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(tasks).submitOrchestration(anyString(), anyString(), anyString(), anyString(), agents.capture(), anySet(), anyBoolean());
+        var tools = agents.getValue().getFirst().tools();
+        assertTrue(tools.contains("calendar__create") && tools.contains("calendar__events") && !tools.contains("calendar__connect"), tools.toString());
+    }
 }

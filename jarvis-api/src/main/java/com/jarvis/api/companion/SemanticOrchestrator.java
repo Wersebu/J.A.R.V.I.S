@@ -167,7 +167,12 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
             int index=0;for(var unit:units){var tools=new LinkedHashSet<String>();for(String family:familyNames(unit.path("families"))){var declared=families.get(family);if(declared==null||!familyNames(route.path("families")).contains(family))throw new IllegalArgumentException("Worker capability must belong to the selected intent families");for(var op:declared.operations()){
                     String operation=family+"__"+op.name().toLowerCase(Locale.ROOT);
                     var exact=strings(route.path("operations"));
-                    if(!op.purpose().equals("INTEGRATION_SETUP")&&(exact.isEmpty()?!op.write()&&op.safetyLevel()==ToolSafetyLevel.READ:exact.contains(operation))&&(!parallelResearch||!op.write()&&op.safetyLevel()==ToolSafetyLevel.READ))tools.add(operation);
+                    // Production 2026-12-01 19:57: the router left operations empty for "zapisz ...", so the worker had read
+                    // operations only and could not add the event. Each write still needs the user's approval on the PC.
+                    boolean writeNeeded=WRITE_REQUEST.matcher(current).find()&&exact.stream().noneMatch(e->{int split=e.indexOf("__");var def=split<0?null:families.get(e.substring(0,split));return def!=null&&def.operations().stream().anyMatch(o->o.write()&&e.equals(def.name().toLowerCase(Locale.ROOT)+"__"+o.name().toLowerCase(Locale.ROOT)));});
+                    boolean selected=exact.isEmpty()?!op.write()&&op.safetyLevel()==ToolSafetyLevel.READ:exact.contains(operation);
+                    if(writeNeeded&&op.write())selected=true;
+                    if(!op.purpose().equals("INTEGRATION_SETUP")&&selected&&(!parallelResearch||!op.write()&&op.safetyLevel()==ToolSafetyLevel.READ))tools.add(operation);
                 }}
                 String goal=unit.path("goal").asText(),name=unit.path("name").asText();if(tools.isEmpty()||goal.isBlank()||name.isBlank()||name.length()>120)throw new IllegalArgumentException("Invalid independent deliverable");
                 var contract=deliverableContract(unit,goal,route,current,context.history());

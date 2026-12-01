@@ -28,6 +28,16 @@ final class FabricationGuard {
         return missing;
     }
 
+    /** A report claiming a completed change while no tool changed the user's data in this task. */
+    static boolean unsupportedWriteClaim(String report, List<Map<String, Object>> rows) {
+        if (!com.jarvis.common.ai.WriteClaim.claims(report)) return false;
+        return rows.stream().noneMatch(row -> com.jarvis.common.ai.WriteClaim.dataWrite(Boolean.TRUE.equals(row.get("success")),
+                Boolean.TRUE.equals(row.get("changed")), Objects.toString(row.get("operation"), "")));
+    }
+
+    static final String WRITE_FEEDBACK = "Your report states that something was saved, added, created, moved or sent, but no write operation succeeded in this task. "
+            + "Call the write operation now (the user approves it on their PC; Core requests any missing permission itself), or report plainly that nothing was changed and why.";
+
     static String feedback(List<String> unobserved) {
         return "Your report names e-mail addresses that no tool returned in this task: " + String.join(", ", unobserved)
                 + ". Never invent, guess or use example data. Re-read the actual tool output (output__read) and report only the "

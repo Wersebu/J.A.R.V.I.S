@@ -86,4 +86,14 @@ class ConversationDuringDelegationTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> stage(provider).execute(routedDirect("x")))
                 .hasMessageContaining("CANCELLED");
     }
+
+    /** Production 2026-12-01 19:59: a reply that executed nothing said "Zapisano wydarzenie". */
+    @Test
+    void conversationOnlyReplyNeverClaimsAWrite() {
+        var provider = mock(AIProvider.class);
+        when(provider.provider()).thenReturn("fake");
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenReturn(new ModelResponse("Zapisano wydarzenie: obiad u babci Patrycji w dniu 26 grudnia.", "", List.of(), "stop", new ModelUsage(1, 1, 2)));
+        var result = stage(provider).execute(routedDirect("x"));
+        assertThat(result.response()).contains("Nic nie zostało zapisane");
+    }
 }

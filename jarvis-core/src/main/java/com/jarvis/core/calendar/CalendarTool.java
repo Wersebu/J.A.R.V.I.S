@@ -204,8 +204,11 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
     }
 
     private Map<String, Object> connect(String user) {
-        try{oauth.requireScopes(user,GoogleService.CALENDAR,GoogleService.CALENDAR.requiredScopes("READ"));}
-        catch(GoogleException failure){if(!failure.authorizationRequired())throw failure;device.connectGoogle(user, GoogleService.CALENDAR);}
+        // Connecting the calendar on request grants what Jarvis's calendar operations need: reading and adding/moving events
+        // (production 2026-12-01 19:59: "wyrażam zgodę" connected read-only, so no consent window appeared for the write).
+        var scopes=new java.util.LinkedHashSet<String>(GoogleService.CALENDAR.requiredScopes("READ"));scopes.addAll(GoogleService.CALENDAR.requiredScopes("CREATE"));
+        try{oauth.requireScopes(user,GoogleService.CALENDAR,scopes);}
+        catch(GoogleException failure){if(!failure.authorizationRequired())throw failure;device.connectGoogle(user, GoogleService.CALENDAR, scopes);}
         String email = client.primaryEmail(user);
         oauth.rememberEmail(user, GoogleService.CALENDAR, email);
         return Map.of("connected", true, "email", email, "changed", true);

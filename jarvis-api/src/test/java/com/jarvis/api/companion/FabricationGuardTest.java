@@ -81,4 +81,13 @@ class FabricationGuardTest {
             assertThat(evidence.getValue()).doesNotContain("pmt@example.com");
         }
     }
+
+    @Test
+    void claimedChangeNeedsASuccessfulDataWrite() {
+        var connectOnly = List.<Map<String, Object>>of(Map.of("tool", "calendar", "operation", "CONNECT", "success", true, "changed", true));
+        var created = List.<Map<String, Object>>of(Map.of("tool", "calendar", "operation", "CREATE", "success", true, "changed", true));
+        assertThat(FabricationGuard.unsupportedWriteClaim("Zapisano wydarzenie: obiad u babci Patrycji", connectOnly)).isTrue();
+        assertThat(FabricationGuard.unsupportedWriteClaim("Zapisano wydarzenie: obiad u babci Patrycji", created)).isFalse();
+        assertThat(FabricationGuard.unsupportedWriteClaim("Nie udało się dodać wydarzenia.", connectOnly)).isFalse();
+    }
 }

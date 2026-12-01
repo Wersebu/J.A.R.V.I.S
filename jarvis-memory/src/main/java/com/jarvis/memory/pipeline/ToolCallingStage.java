@@ -146,7 +146,17 @@ public class ToolCallingStage implements PipelineStage {
                     "tool-unhandled");
         } else {
             publishAnswerSources(context, result);
-            answer = streamToolFinalAnswer(context, result);
+            boolean wrote = result.results().stream().anyMatch(r -> com.jarvis.common.ai.WriteClaim.dataWrite(r.success(), r.changed(), r.operation()));
+            String streamedSoFar = cognitiveEventBus == null ? "" : cognitiveEventBus.streamedAnswer();
+            if (!wrote && streamedSoFar.isEmpty() && com.jarvis.common.ai.WriteClaim.claims(result.finalAnswer())) {
+                // An unsupported "saved/added" claim is never shown (production 2026-12-01 19:59).
+                answer = publishBufferedFallback(context, com.jarvis.common.ai.WriteClaim.notPerformed(context.request().message()), "write-claim-guard");
+            } else {
+                answer = streamToolFinalAnswer(context, result);
+                if (!wrote && com.jarvis.common.ai.WriteClaim.claims(answer) && !answer.contains(com.jarvis.common.ai.WriteClaim.notPerformed(context.request().message()))) {
+                    answer = answer + publishBufferedFallback(context, "\n\n_" + com.jarvis.common.ai.WriteClaim.notPerformed(context.request().message()) + "_", "write-claim-correction");
+                }
+            }
         }
         answer = finalProtocolGuard(context, answer, result);
         GenerationFinishedEvent finished = GenerationFinishedEvent.create(context.conversationId(), 0, context.brain().type(),

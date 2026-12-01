@@ -301,13 +301,15 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
             // (no partial text), so fabricated data can never reach the user, not even through degraded aggregation.
             {
                 var observedRows=com.jarvis.tools.runtime.SourceEvidenceLedger.rows(history,entry.owner,entry.task.taskId());
-                var invented=FabricationGuard.unobservedAddresses(result,observedRows,objective);
+                var invented=new ArrayList<>(FabricationGuard.unobservedAddresses(result,observedRows,objective));
+                boolean falseWrite=entry.scope!=null&&!entry.scope.replaySafe()&&FabricationGuard.unsupportedWriteClaim(result,observedRows);
+                if(falseWrite)invented.add("[claimed change without a write]");
                 if(!invented.isEmpty()){
                     LOG.warn("[FABRICATED_DATA] taskId={} unobservedAddresses={} corrected={}",entry.task.taskId(),invented.size(),fabricationCorrected);
                     if(fabricationCorrected)throw new IncompleteTaskException("FABRICATED_DATA: report named "+invented.size()+" address(es) no tool returned",null);
                     fabricationCorrected=true;
                     executionStatus(entry,"RETRYING","FABRICATED_DATA");executionStatus(entry,"RUNNING",null);
-                    message=objective+"\n\nCORE VALIDATION FEEDBACK (your previous report was rejected and not shown to the user):\n"+FabricationGuard.feedback(invented);
+                    message=objective+"\n\nCORE VALIDATION FEEDBACK (your previous report was rejected and not shown to the user):\n"+(falseWrite?FabricationGuard.WRITE_FEEDBACK:FabricationGuard.feedback(invented));
                     continue;
                 }
             }
