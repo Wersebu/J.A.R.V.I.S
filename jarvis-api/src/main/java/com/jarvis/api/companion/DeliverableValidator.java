@@ -220,6 +220,10 @@ final class DeliverableValidator {
      * Mid-sentence capitalized names in {@code text} that occur nowhere in {@code grounding}
      * (conversation plus the router's own catalog/policy). Sentence-initial words are ignored.
      */
+    private static final Set<String> CALENDAR_WORDS = Set.of("january", "february", "march", "april", "may", "june", "july", "august", "september",
+            "october", "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+            "today", "tomorrow", "yesterday", "christmas", "easter", "new", "year");
+
     static List<String> ungroundedNames(String text, String grounding) {
         var known = tokens(grounding);
         var result = new java.util.LinkedHashSet<String>();
@@ -228,6 +232,7 @@ final class DeliverableValidator {
             for (int i = 1; i < words.length; i++) {
                 String word = words[i];
                 if (word.length() < 3 || !Character.isUpperCase(word.codePointAt(0)) || word.chars().anyMatch(Character::isDigit) || word.length() <= 4 && word.equals(word.toUpperCase(Locale.ROOT))) continue;
+                if (CALENDAR_WORDS.contains(word.toLowerCase(Locale.ROOT))) continue; // "December" for "grudnia" is a translation, not a name
                 if (!present(fold(word), known)) result.add(word);
             }
         }

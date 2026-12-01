@@ -99,7 +99,7 @@ class CalendarWriteRoutingTest {
         engine.orchestrate("owner", "c", "19-12", AutonomousOrchestration.Context.current("zapisz obiad u babci patrycji na 26 grudnia"), brain);
 
         String first = String.join("\n", sent.get(0).stream().map(ModelMessage::content).toList());
-        assertTrue(first.contains("calendar__create (write; user approves)"), "the catalog names the exact write operation");
+        assertTrue(first.contains("create*") && first.contains("exact operation name = family__operation"), "the catalog marks write operations compactly");
         String repair = String.join("\n", sent.get(1).stream().map(ModelMessage::content).toList());
         assertTrue(repair.contains("contains no write operation") && repair.contains("calendar__create"), repair);
         @SuppressWarnings("unchecked") var agents = (org.mockito.ArgumentCaptor<List<AutonomousOrchestration.Agent>>) (Object) org.mockito.ArgumentCaptor.forClass(List.class);
@@ -144,5 +144,35 @@ class CalendarWriteRoutingTest {
                 "families", List.of(), "operations", List.of(), "deliverables", List.of())));
         assertEquals("DIRECT", engine.orchestrate("owner", "c", "how", AutonomousOrchestration.Context.current("jak samemu dodać wydarzenie w kalendarzu google?"), brain).action());
         verify(provider, times(2)).toolChat(any(), anyList(), anyList(), any());
+    }
+
+    /** Production 2026-12-01 19:38: a repair hint pushed routing over the 8k slot and every turn fell back to conversation-only. */
+    @Test
+    void repairThatOverflowsTheSlotIsRetriedCompactly() throws Exception {
+        var engine = engine();
+        var sent = new ArrayList<List<ModelMessage>>();
+        var invented = Map.<String, Object>of("action", "TOOLS", "currentIntent", "Add a Volkswagen event on 26 December", "answer", "", "relation", "NEW",
+                "families", List.of("calendar"), "operations", List.of("calendar__create"), "deliverables", List.of());
+        var create = Map.<String, Object>of("action", "TOOLS", "currentIntent", "Add obiad u babci patrycji on 26 December", "answer", "", "relation", "NEW",
+                "families", List.of("calendar"), "operations", List.of("calendar__create"), "deliverables", List.of());
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenAnswer(i -> {
+            List<ModelMessage> messages = i.getArgument(1);
+            sent.add(List.copyOf(messages));
+            if (sent.size() == 1) return decision(invented);
+            if (messages.getLast().content().startsWith("Repair rejected decision")) throw new AIProviderException("CONTEXT_BUDGET_EXCEEDED: mandatory request exceeds per-slot context");
+            return decision(create);
+        });
+        when(tasks.submitOrchestration(anyString(), anyString(), anyString(), anyString(), anyList(), anySet(), anyBoolean()))
+                .thenReturn(new CompanionTasks.Task("root", "CONVERSATION", "RUNNING", 50, null, java.time.Instant.now(), java.time.Instant.now(), null, null));
+        assertEquals("DELEGATE", engine.orchestrate("owner", "c", "19-38", AutonomousOrchestration.Context.current("zapisz obiad u babci patrycji na 26 grudnia"), brain).action());
+        assertEquals(3, sent.size());
+        String compact = sent.get(2).getLast().content();
+        assertTrue(compact.startsWith("Your previous decision was rejected.") && compact.contains("Volkswagen") && !compact.contains("\"deliverables\""), compact);
+    }
+
+    @Test
+    void englishMonthNamesAreTranslationsNotInventedNames() {
+        assertTrue(DeliverableValidator.ungroundedNames("Add an event on 26 December, Friday", "zapisz obiad u babci patrycji na 26 grudnia").isEmpty());
+        assertEquals(List.of("Volkswagen"), DeliverableValidator.ungroundedNames("Add a Volkswagen event on 26 December", "zapisz obiad na 26 grudnia"));
     }
 }
