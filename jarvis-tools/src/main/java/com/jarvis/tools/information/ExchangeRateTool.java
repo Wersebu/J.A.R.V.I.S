@@ -9,6 +9,8 @@ import java.util.*;
 @Service
 public class ExchangeRateTool implements JarvisTool,ToolSchemaProvider {
  private final InformationHttpClient http;
+ /** NBP table A is published every business day; a gap this long means the currency is no longer published. */
+ static final long STALE_AFTER_DAYS=14;
  public ExchangeRateTool(InformationHttpClient http){this.http=http;}
  public String getName(){return "exchange";}
  public String getDescription(){return "Read the latest published official NBP average exchange rate for USD/EUR/etc against PLN. Includes effective publication date. This is a reference rate, not a real-time market or bank buy/sell quote. Use web search for other pairs or trading quotes.";}
@@ -17,7 +19,18 @@ public class ExchangeRateTool implements JarvisTool,ToolSchemaProvider {
   if(!"RATE".equalsIgnoreCase(r.operation()))throw new IllegalArgumentException("UNKNOWN_OPERATION");String code=Objects.toString(r.arguments().get("currency"),"").toUpperCase(Locale.ROOT);if(!code.matches("[A-Z]{3}")||code.equals("PLN"))throw new IllegalArgumentException("INVALID_CURRENCY");
   URI source=URI.create("https://api.nbp.pl/api/exchangerates/rates/a/"+code.toLowerCase(Locale.ROOT)+"/?format=json");var body=http.get(source);var rate=body.path("rates").path(0);
   if(!body.path("code").asText().equals(code)||!rate.path("mid").isNumber()||rate.path("mid").asDouble()<=0||rate.path("effectiveDate").asText().isBlank())throw new IllegalStateException("INVALID_RATE_RESPONSE");
-  return new ToolResult(true,getName(),"RATE",r.requestId(),r.conversationId(),false,List.of(),"Published NBP reference rate",Map.of("base",code,"quote","PLN","rate",rate.path("mid").decimalValue(),"effectiveDate",rate.path("effectiveDate").asText(),"table",rate.path("no").asText(),"source",source.toString(),"retrievedAt",Instant.now().toString(),"rateKind","OFFICIAL_REFERENCE_NOT_LIVE_MARKET"),"","",false,"");
+  String effective=rate.path("effectiveDate").asText();
+  // NBP keeps serving the LAST rate of a currency it stopped publishing (e.g. HRK after the 2023 euro changeover).
+  long ageDays=java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.parse(effective),java.time.LocalDate.now(java.time.ZoneId.of("Europe/Warsaw")));
+  var data=new LinkedHashMap<String,Object>(Map.of("base",code,"quote","PLN","rate",rate.path("mid").decimalValue(),"effectiveDate",effective,"table",rate.path("no").asText(),"source",source.toString(),"retrievedAt",Instant.now().toString(),"rateKind","OFFICIAL_REFERENCE_NOT_LIVE_MARKET"));
+  data.put("ageDays",ageDays);
+  if(ageDays>STALE_AFTER_DAYS){
+   data.put("rateStatus","NO_LONGER_PUBLISHED");
+   data.put("guidance","NBP stopped publishing "+code+" on "+effective+". This is a HISTORICAL last rate, NOT a current one: never present it as current or dated today. Find out why (e.g. the currency was withdrawn and replaced) with web search if available, and report the replacement and its current rate when obtainable.");
+   return new ToolResult(true,getName(),"RATE",r.requestId(),r.conversationId(),false,List.of(),"Last NBP rate for "+code+" is from "+effective+" ("+ageDays+" days ago): no longer published",data,"","",false,"");
+  }
+  data.put("rateStatus","CURRENT");
+  return new ToolResult(true,getName(),"RATE",r.requestId(),r.conversationId(),false,List.of(),"Published NBP reference rate",data,"","",false,"");
  }catch(Exception e){
   // Distinguish "this currency is not published" from "the service failed": the first concerns one item only.
   String code=Objects.toString(r.arguments().get("currency"),"").toUpperCase(Locale.ROOT);

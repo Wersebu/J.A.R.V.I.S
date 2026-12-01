@@ -27,6 +27,31 @@ class ExchangeRateFailureTest {
         assertTrue(result.errorMessage().contains("withdrawn or replaced") && result.errorMessage().contains("Never substitute"));
     }
 
+    private static com.fasterxml.jackson.databind.JsonNode nbp(String code, String date) throws Exception {
+        return new com.fasterxml.jackson.databind.ObjectMapper().readTree("{\"code\":\"" + code + "\",\"rates\":[{\"no\":\"252/A/NBP/2022\",\"effectiveDate\":\"" + date + "\",\"mid\":0.6224}]}");
+    }
+
+    /** Production 2026-12-01 16:30: NBP still serves HRK's last rate (2022-12-30); it was shown as "current on 01.12.2026". */
+    @Test
+    void lastRateOfDiscontinuedCurrencyIsMarkedHistorical() throws Exception {
+        var http = mock(InformationHttpClient.class);
+        when(http.get(any(URI.class))).thenReturn(nbp("HRK", "2022-12-30"));
+        var result = new ExchangeRateTool(http).execute(rate("HRK"));
+        assertTrue(result.success(), "the historical value itself is real data");
+        assertEquals("NO_LONGER_PUBLISHED", result.data().get("rateStatus"));
+        assertEquals("2022-12-30", result.data().get("effectiveDate"));
+        assertTrue(result.message().contains("no longer published"), result.message());
+        assertTrue(String.valueOf(result.data().get("guidance")).contains("NOT a current one"));
+    }
+
+    @Test
+    void recentRateIsCurrent() throws Exception {
+        var http = mock(InformationHttpClient.class);
+        when(http.get(any(URI.class))).thenReturn(nbp("EUR", java.time.LocalDate.now(java.time.ZoneId.of("Europe/Warsaw")).minusDays(3).toString()));
+        var result = new ExchangeRateTool(http).execute(rate("EUR"));
+        assertEquals("CURRENT", result.data().get("rateStatus"));
+    }
+
     @Test
     void serviceFailureStaysDistinct() {
         var http = mock(InformationHttpClient.class);
