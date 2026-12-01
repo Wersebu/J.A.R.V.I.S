@@ -191,4 +191,20 @@ class CalendarWriteRoutingTest {
         var tools = agents.getValue().getFirst().tools();
         assertTrue(tools.contains("calendar__create") && tools.contains("calendar__events") && !tools.contains("calendar__connect"), tools.toString());
     }
+
+    /** Production 2026-12-01 20:48: "calendar__read" (invented; the read is calendar__events) exhausted routing. */
+    @Test
+    void inventedOperationOfARealFamilyIsDroppedNotFatal() throws Exception {
+        var engine = engine();
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenReturn(decision(Map.of("action", "TOOLS", "currentIntent", "Retrieve calendar events on 26 December", "answer", "", "relation", "NEW",
+                "families", List.of("calendar"), "operations", List.of("calendar__read"), "deliverables", List.of())));
+        when(tasks.submitOrchestration(anyString(), anyString(), anyString(), anyString(), anyList(), anySet(), anyBoolean()))
+                .thenReturn(new CompanionTasks.Task("root", "CONVERSATION", "RUNNING", 50, null, java.time.Instant.now(), java.time.Instant.now(), null, null));
+        assertEquals("DELEGATE", engine.orchestrate("owner", "c", "20-48", AutonomousOrchestration.Context.current("co mamy na 26 grudnia?"), brain).action());
+        verify(provider, times(1)).toolChat(any(), anyList(), anyList(), any());
+        @SuppressWarnings("unchecked") var agents = (org.mockito.ArgumentCaptor<List<AutonomousOrchestration.Agent>>) (Object) org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(tasks).submitOrchestration(anyString(), anyString(), anyString(), anyString(), agents.capture(), anySet(), anyBoolean());
+        var tools = agents.getValue().getFirst().tools();
+        assertTrue(tools.contains("calendar__events") && !tools.contains("calendar__create"), tools.toString());
+    }
 }

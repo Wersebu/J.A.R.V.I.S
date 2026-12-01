@@ -185,8 +185,10 @@ class SemanticOrchestratorTest {
     }
     @Test void exactOperationMustBelongToSelectedFamilyAndMode(){
         var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"TOOLS\",\"answer\":\"\",\"families\":[\"fx\"],\"operations\":[\"fx__invented_write\"],\"deliverables\":[]}"));
-        assertThrows(IllegalStateException.class,()->engine.orchestrate("owner","c","unauthorized","Read rate",brain));verify(provider,times(3)).toolChat(any(),anyList(),anyList(),any());
-        verify(tasks,never()).submitOrchestration(anyString(),anyString(),anyString(),anyString(),anyList(),anySet());assertTrue(store.documents("owner","semantic-route-v2","").isEmpty());
+        // An invented operation is never executed: it is dropped and only the family's real read operations remain.
+        engine.orchestrate("owner","c","unauthorized","Read rate",brain);verify(provider,times(1)).toolChat(any(),anyList(),anyList(),any());
+        var agents=org.mockito.ArgumentCaptor.forClass(List.class);verify(tasks).submitOrchestration(anyString(),anyString(),anyString(),anyString(),agents.capture(),anySet(),eq(false));
+        var tools=((AutonomousOrchestration.Agent)agents.getValue().getFirst()).tools();assertTrue(tools.contains("fx__quote")&&!tools.contains("fx__invented_write"),tools.toString());
     }
     @Test void greetingPrefixCannotHideAnExecutableTask(){
         var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"TOOLS\",\"answer\":\"\",\"families\":[\"fx\"],\"operations\":[\"fx__quote\"]}"));

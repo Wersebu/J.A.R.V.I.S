@@ -279,6 +279,21 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
             var owners=selected.stream().filter(f->families.containsKey(f)&&families.get(f).operations().stream().anyMatch(o->o.name().equalsIgnoreCase(bare))).toList();
             normalized.add(owners.size()==1?owners.getFirst()+"__"+bare:op);
         }
+        // Production 2026-12-01 20:48: the model kept naming "calendar__read" (the read is calendar__events); every
+        // attempt was rejected and the user got "cannot read your calendar". An invented operation of a real family
+        // is dropped and the family kept: the worker then gets that family's read operations (and its writes for a
+        // create/change request; each write still needs the user's approval).
+        var invented=new ArrayList<String>();var families2=new LinkedHashSet<>(selected);
+        for(String op:List.copyOf(normalized)){
+            int split=op.indexOf("__");if(split<=0)continue;
+            var def=families.get(op.substring(0,split));if(def==null)continue;
+            String name=op.substring(split+2);
+            if(def.operations().stream().noneMatch(o->o.name().equalsIgnoreCase(name))){normalized.remove(op);invented.add(op);families2.add(op.substring(0,split));}
+        }
+        if(!invented.isEmpty()){
+            org.slf4j.LoggerFactory.getLogger(getClass()).warn("SEMANTIC_OPERATION_DROPPED invented={} families={}",invented,families2);
+            root.set("families",mapper.valueToTree(families2));
+        }
         root.set("operations",mapper.valueToTree(normalized));
     }
     /** Structured objective preserved for the worker and for Core's deliverable validation. */
