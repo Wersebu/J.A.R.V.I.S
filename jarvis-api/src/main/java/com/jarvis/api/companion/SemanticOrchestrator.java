@@ -333,7 +333,7 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
     private JsonNode decide(String owner,String conversation,String requestId,AIProvider provider,Brain brain,List<ModelMessage> input,Map<String,Object> schema,boolean visible,java.util.function.Consumer<JsonNode> validate){
         var messages=new ArrayList<>(input);RuntimeException last=null;String rejected="";
         var log=org.slf4j.LoggerFactory.getLogger(getClass());String stage=visible?"ROUTE":"SCOPED_PLAN";
-        var failedModes=java.util.EnumSet.noneOf(DecisionMode.class);DecisionMode mode=initialMode(provider,brain);boolean protocolRecovered=false;
+        var failedModes=java.util.EnumSet.noneOf(DecisionMode.class);var correctedModes=java.util.EnumSet.noneOf(DecisionMode.class);DecisionMode mode=initialMode(provider,brain);boolean protocolRecovered=false;
         // Content repairs are bounded; protocol switches are bounded by the finite set of generation modes.
         for(int attempt=0,calls=0;attempt<3;calls++)try{
             boolean repair=attempt>0;
@@ -345,6 +345,16 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
             catch(RuntimeException failure){
                 var protocol=GenerationProtocolFailure.of(failure);
                 if(protocol.isEmpty())throw failure;
+                messages.removeIf(m->m.role().equals("system")&&m.content().startsWith("Your previous response was rejected by the inference server"));
+                // First rejection in a mode: tell the model what was wrong and how to answer in this mode.
+                if(correctedModes.add(current)){
+                    var expected=switch(current){case NATIVE_TOOL->GenerationProtocolFailure.Expected.TOOL_CALL;case JSON_SCHEMA,PLAIN_JSON->GenerationProtocolFailure.Expected.JSON_OBJECT;};
+                    String hint=current==DecisionMode.NATIVE_TOOL?" The only tool available now is orchestration__decide; call it once with the complete decision as its arguments.":"";
+                    messages.add(ModelMessage.system(GenerationProtocolFailure.feedback(protocol.get(),expected)+hint));
+                    log.warn("SEMANTIC_PROTOCOL_FEEDBACK stage={} engine={} model={} mode={} category={} action=RETRY_WITH_FEEDBACK",stage,brain.provider(),brain.model(),current,protocol.get());
+                    tasks.record(owner,"orchestration.protocol.feedback",null,Map.of("conversationId",conversation,"requestId",requestId,"mode",current.name(),"category",protocol.get(),"stage",stage));
+                    continue;
+                }
                 failedModes.add(current);if(negotiatedModes.get(protocolKey(brain))==current)negotiatedModes.remove(protocolKey(brain));
                 var next=nextMode(provider,failedModes);
                 log.warn("SEMANTIC_PROTOCOL_FAILURE stage={} engine={} model={} configurationId={} mode={} category={} nextMode={} cause={}",stage,brain.provider(),brain.model(),brain.configurationId(),current,protocol.get(),next.map(Enum::name).orElse("NONE"),shortText(String.valueOf(failure.getMessage()),300));

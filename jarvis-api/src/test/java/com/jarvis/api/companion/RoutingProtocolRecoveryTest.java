@@ -82,7 +82,10 @@ class RoutingProtocolRecoveryTest {
         var schemaCalls = new AtomicInteger();
         var plainCalls = new AtomicInteger();
         when(provider.toolChat(any(), anyList(), anyList(), any())).thenAnswer(i -> {
-            nativeCalls.incrementAndGet();
+            List<ModelMessage> sent = i.getArgument(1);
+            if (nativeCalls.incrementAndGet() == 2)
+                assertTrue(sent.stream().anyMatch(m -> m.content().startsWith("Your previous response was rejected by the inference server") && m.content().contains("orchestration__decide")),
+                        "the retry must tell the model what was wrong and how to call the tool");
             throw new ProtocolError("OUTPUT_PARSE_ERROR", "The model produced output that does not match the expected peg-native format");
         });
         String decision = decision();
@@ -99,8 +102,8 @@ class RoutingProtocolRecoveryTest {
         var outcome = engine.orchestrate("owner", "conversation", "555198e6-01d3-431d-8690-5755a131b3a8", AutonomousOrchestration.Context.current(REQUEST), brain);
 
         assertEquals("DELEGATE", outcome.action());
-        assertEquals(1, nativeCalls.get(), "the incompatible native mechanism is not repeated");
-        assertEquals(1, schemaCalls.get());
+        assertEquals(2, nativeCalls.get(), "one corrective retry with feedback, then the mode is abandoned");
+        assertEquals(2, schemaCalls.get());
         assertEquals(1, plainCalls.get());
         @SuppressWarnings("unchecked") var agents = (org.mockito.ArgumentCaptor<List<AutonomousOrchestration.Agent>>) (Object) org.mockito.ArgumentCaptor.forClass(List.class);
         verify(tasks).submitOrchestration(anyString(), anyString(), anyString(), anyString(), agents.capture(), anySet(), eq(false));
@@ -113,8 +116,8 @@ class RoutingProtocolRecoveryTest {
 
         // Negotiated per configuration: the next request starts with the working mode.
         engine.orchestrate("owner", "conversation", "next-request", AutonomousOrchestration.Context.current(REQUEST), brain);
-        assertEquals(1, nativeCalls.get());
-        assertEquals(1, schemaCalls.get());
+        assertEquals(2, nativeCalls.get());
+        assertEquals(2, schemaCalls.get());
         assertEquals(2, plainCalls.get());
     }
 
@@ -125,8 +128,8 @@ class RoutingProtocolRecoveryTest {
         when(provider.streamChat(any(), anyList(), anyList(), anyMap(), any(), any())).thenThrow(new ProtocolError("OUTPUT_PARSE_ERROR", "peg-native"));
         var failure = assertThrows(IllegalStateException.class, () -> engine.orchestrate("owner", "c", "r", AutonomousOrchestration.Context.current(REQUEST), brain));
         assertTrue(GenerationProtocolFailure.of(failure).isPresent(), "the typed cause is preserved for diagnostics");
-        verify(provider, times(1)).toolChat(any(), anyList(), anyList(), any());
-        verify(provider, times(2)).streamChat(any(), anyList(), anyList(), anyMap(), any(), any());
+        verify(provider, times(2)).toolChat(any(), anyList(), anyList(), any());
+        verify(provider, times(4)).streamChat(any(), anyList(), anyList(), anyMap(), any(), any());
         verify(tasks, never()).submitOrchestration(anyString(), anyString(), anyString(), anyString(), anyList(), anySet(), anyBoolean());
     }
 

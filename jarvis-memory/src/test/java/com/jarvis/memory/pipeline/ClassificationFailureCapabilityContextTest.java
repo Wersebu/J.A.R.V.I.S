@@ -21,6 +21,11 @@ import static org.mockito.Mockito.*;
 
 /** Production 555198e6: a failed router inference was answered as "calendar/weather/exchange unavailable". */
 class ClassificationFailureCapabilityContextTest {
+    static final class Peg extends AIProviderException implements GenerationProtocolFailure {
+        Peg() { super("BACKEND_ERROR: {category=OUTPUT_PARSE_ERROR, message=peg-native}"); }
+        public String category() { return "OUTPUT_PARSE_ERROR"; }
+    }
+
 
     @Test
     void failedClassificationKeepsAuthoritativeCapabilitiesAndForbidsFabricatedRefusals() {
@@ -60,10 +65,10 @@ class ClassificationFailureCapabilityContextTest {
         // "Cognitive pipeline failed". It must degrade to an honest notice instead.
         var broken = mock(AIProvider.class);
         when(broken.provider()).thenReturn("fake");
-        when(broken.toolChat(any(), anyList(), anyList(), any())).thenThrow(new AIProviderException("BACKEND_ERROR: {category=OUTPUT_PARSE_ERROR, message=peg-native}"));
+        when(broken.toolChat(any(), anyList(), anyList(), any())).thenThrow(new Peg());
         var result = new ModelExecutionStage(List.of(broken), c -> "PROMPT", new MainModelActionParser(new ObjectMapper()), mock(CognitiveEventBus.class),
                 mock(ActiveModelService.class), new AttachmentRetrievalIntentDetector()).execute(routed);
-        assertThat(result.response()).contains("wewnętrzny błąd").contains("integracjami").doesNotContainIgnoringCase("niedostępn");
+        assertThat(result.response()).contains("formacie").contains("integracjami").doesNotContainIgnoringCase("niedostępn");
         assertThat(result.metadata()).containsEntry("deterministicFailureNotice", true);
     }
 }

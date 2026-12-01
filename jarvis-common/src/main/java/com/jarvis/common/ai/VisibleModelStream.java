@@ -51,7 +51,14 @@ public final class VisibleModelStream {
         }catch(RuntimeException failure){
             String code=failure.getMessage()==null?"":failure.getMessage();
             boolean invalid=code.startsWith("Structured visible answer mismatch")||code.startsWith("Incomplete structured answer")||code.startsWith("INVALID_FINAL_ANSWER");
-            if(attempt>=1||published[0]||!invalid)throw failure;
+            var protocol=GenerationProtocolFailure.of(failure);
+            if(attempt>=1||published[0]||!invalid&&protocol.isEmpty())throw failure;
+            if(protocol.isPresent()){
+                // The server rejected the output format: say so and how to answer, then retry once.
+                org.slf4j.LoggerFactory.getLogger(VisibleModelStream.class).warn("ANSWER_PROTOCOL_REPAIR category={} structured={} cause={}",protocol.get(),structured,code);
+                input.add(ModelMessage.system(GenerationProtocolFailure.feedback(protocol.get(),structured?GenerationProtocolFailure.Expected.JSON_OBJECT:GenerationProtocolFailure.Expected.PLAIN_ANSWER)));
+                continue;
+            }
             input.add(ModelMessage.system("The previous response envelope failed validation and was withheld. Regenerate the complete answer. "
                     +(structured?"Use exactly JSON action DIRECT and answer.":provider.supportsStreamingChat()?"Return ordinary answer text only, without JSON or tool envelopes.":"Use only the native conversation__answer call; no JSON response in content.")
                     +" No external tools were executed; do not claim execution."));

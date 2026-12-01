@@ -117,7 +117,7 @@ public class ModelExecutionStage implements PipelineStage {
                 String code=String.valueOf(generation.getMessage());
                 if(!failed||state.answerChunks>0||Thread.currentThread().isInterrupted()||code.contains("CANCELLED")||code.contains("STALE_CONFIGURATION"))throw generation;
                 TELEMETRY_LOGGER.warn("[SEMANTIC_FALLBACK_REPLY_FAILED] requestId={} engine={} protocolCategory={} cause={} reply=deterministic",context.requestId(),context.brain().provider(),com.jarvis.common.ai.GenerationProtocolFailure.of(generation).orElse("NONE"),code);
-                String notice=internalFailureNotice(context);
+                String notice=internalFailureNotice(context,generation);
                 return finishStreamedUserFacingResponse(context,notice,state).withMetadata("mainModelAction",MainModelActionType.FINAL_ANSWER.name()).withMetadata("deterministicFailureNotice",true);
             }
             state.finishedEvent=GenerationFinishedEvent.create(context.conversationId(),(System.nanoTime()-answerStarted)/1_000_000,context.brain().type(),context.model(),response.usage().promptTokens(),response.usage().completionTokens(),null);
@@ -262,13 +262,19 @@ public class ModelExecutionStage implements PipelineStage {
     }
 
     /** Honest last-resort reply when both routing and the conversational reply failed inside the model engine. */
-    private static String internalFailureNotice(PipelineContext context){
+    private static String internalFailureNotice(PipelineContext context,AIProviderException cause){
         var sample=new StringBuilder(context.request().message());
         context.conversation().stream().filter(m->m.role()==com.jarvis.common.memory.MessageRole.USER).forEach(m->sample.append(' ').append(m.content()));
         boolean polish=sample.toString().matches("(?s).*[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ].*")||context.request().message().matches("(?is).*\\b(podaj|sprawdź|sprawdz|jaki|jaka|jakie|czy|mi|na|w|oraz|i)\\b.*");
+        // State only the failure class that actually occurred.
+        String text=String.valueOf(cause.getMessage()).toLowerCase(java.util.Locale.ROOT);
+        boolean format=com.jarvis.common.ai.GenerationProtocolFailure.of(cause).isPresent()||text.contains("invalid_final_answer");
+        boolean unavailable=!format&&java.util.stream.Stream.of("transport","connect","refused","reset","timed out","timeout","engine_busy","unavailable","http_5","status 5","loading model","slot").anyMatch(text::contains);
+        String reasonPl=format?"model zwrócił odpowiedź w formacie, którego silnik nie zaakceptował":unavailable?"silnik modelu językowego nie odpowiada albo jest przeciążony":"wystąpił wewnętrzny błąd przetwarzania";
+        String reasonEn=format?"the model produced output in a format the inference engine rejected":unavailable?"the language-model engine is not responding or is overloaded":"an internal processing error occurred";
         return polish
-                ?"Nie udało mi się teraz przetworzyć tej prośby — wystąpił wewnętrzny błąd modelu językowego (niepoprawny format odpowiedzi). To nie jest problem z Twoimi integracjami — połączone usługi pozostają dostępne. Spróbuj proszę ponownie za chwilę."
-                :"I couldn't process this request just now because of an internal language-model error (invalid response format). Your integrations are not the problem and remain available. Please try again in a moment.";
+                ?"Nie udało mi się teraz przetworzyć tej prośby — "+reasonPl+". To nie jest problem z Twoimi integracjami — połączone usługi pozostają dostępne. Spróbuj proszę ponownie za chwilę."
+                :"I couldn't process this request just now: "+reasonEn+". Your integrations are not the problem and remain available. Please try again in a moment.";
     }
 
     /** Last-resort receipt when no valid acknowledgment could be generated; the admitted work continues. */

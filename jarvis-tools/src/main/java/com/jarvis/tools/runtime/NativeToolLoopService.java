@@ -856,6 +856,19 @@ public class NativeToolLoopService {
                     publish(request,CognitiveEventType.TOOL_VERIFICATION_STARTED,"INFRASTRUCTURE_RETRY","Retrying model transport with preserved tool evidence",null,step,Map.of("consecutiveFailures",infrastructureFailures));
                     step--;continue;
                 }
+                // The server rejected the model's output format (e.g. llama.cpp PEG/native tool-call parse error):
+                // tell the model what was wrong and how to call tools correctly, within the existing repair budget.
+                var protocolCategory=com.jarvis.common.ai.GenerationProtocolFailure.of(exception);
+                if(protocolCategory.isPresent()&&providerToolCallRepairAttempts<MAX_PROVIDER_TOOL_CALL_REPAIR_ATTEMPTS&&totalProviderToolCallRepairAttempts<MAX_TOTAL_PROVIDER_TOOL_CALL_REPAIR_ATTEMPTS){
+                    providerToolCallRepairAttempts++;totalProviderToolCallRepairAttempts++;
+                    if(step>=maxCalls&&!providerToolCallRepairExtensionGranted){providerToolCallRepairExtensionGranted=true;maxCalls+=MAX_PROVIDER_TOOL_CALL_REPAIR_ATTEMPTS;}
+                    String feedback=com.jarvis.common.ai.GenerationProtocolFailure.feedback(protocolCategory.get(),offered.isEmpty()?com.jarvis.common.ai.GenerationProtocolFailure.Expected.PLAIN_ANSWER:com.jarvis.common.ai.GenerationProtocolFailure.Expected.TOOL_CALL);
+                    LOGGER.warn("[PROVIDER_PROTOCOL_REPAIR] requestId={} step={} attempt={}/{} category={} error={}",request.requestId(),step,providerToolCallRepairAttempts,MAX_PROVIDER_TOOL_CALL_REPAIR_ATTEMPTS,protocolCategory.get(),exception.getMessage());
+                    publish(request,CognitiveEventType.TOOL_VERIFICATION_STARTED,"PROVIDER_PROTOCOL_REPAIR","Inference server rejected the output format; retrying with corrective feedback",null,step,Map.of("attempt",providerToolCallRepairAttempts,"category",protocolCategory.get()));
+                    messages.removeIf(m->m.role().equals("system")&&m.content().startsWith("Your previous response was rejected by the inference server"));
+                    messages.add(ModelMessage.system(feedback));
+                    continue;
+                }
                 if (publicWeb) {
                     String answer = "Nie udało się zakończyć weryfikacji internetowej: model nie zwrócił poprawnej odpowiedzi. Nie potwierdzam aktualnych danych.";
                     var failure = buildTerminationInfo(ToolLoopTerminationReason.PROVIDER_FAILURE, false, false, started, step, maxCalls,
