@@ -106,8 +106,20 @@ public class ModelExecutionStage implements PipelineStage {
             messages.add(com.jarvis.common.ai.ModelMessage.user(context.request().message()));
             if(context.metadata().containsKey("taskControlResult"))messages.add(com.jarvis.common.ai.ModelMessage.system("AUTHORITATIVE_TASK_CONTROL_RESULT: "+context.metadata().get("taskControlResult")+". Describe only what Core accepted. Cancellation requested is not cancellation completed. For CANCEL with a terminal non-cancelled state explain that it already ended; do not claim cancellation. An instruction receipt is not proof the instruction has executed. Do not expose technical IDs or JSON."));
             long answerStarted=System.nanoTime();
-            var response=com.jarvis.common.ai.InferenceProfileContext.call("main-conversation",()->com.jarvis.common.ai.VisibleModelStream.conversation(selectProvider(context),context.brain(),messages,AIJobType.MAIN_MODEL,chunk->streamAnswerChunk(context,chunk,state),structuredConversation(context)));
-            if(response.hasToolCalls()||response.content()==null||response.content().isBlank()||java.util.Set.of("length","max_tokens").contains(response.finishReason()))throw new com.jarvis.common.ai.AIProviderException("INVALID_FINAL_ANSWER");
+            com.jarvis.common.ai.ModelResponse response;
+            try{
+                response=com.jarvis.common.ai.InferenceProfileContext.call("main-conversation",()->com.jarvis.common.ai.VisibleModelStream.conversation(selectProvider(context),context.brain(),messages,AIJobType.MAIN_MODEL,chunk->streamAnswerChunk(context,chunk,state),structuredConversation(context)));
+                if(response.hasToolCalls()||response.content()==null||response.content().isBlank()||java.util.Set.of("length","max_tokens").contains(response.finishReason()))throw new com.jarvis.common.ai.AIProviderException("INVALID_FINAL_ANSWER");
+            }catch(AIProviderException generation){
+                // After routing already failed, the same engine fault (e.g. a llama.cpp output-format error)
+                // often breaks this reply too. Tell the user what actually happened instead of a raw
+                // "Cognitive pipeline failed"; never claim missing capabilities. Cancellation still propagates.
+                String code=String.valueOf(generation.getMessage());
+                if(!failed||state.answerChunks>0||Thread.currentThread().isInterrupted()||code.contains("CANCELLED")||code.contains("STALE_CONFIGURATION"))throw generation;
+                TELEMETRY_LOGGER.warn("[SEMANTIC_FALLBACK_REPLY_FAILED] requestId={} engine={} protocolCategory={} cause={} reply=deterministic",context.requestId(),context.brain().provider(),com.jarvis.common.ai.GenerationProtocolFailure.of(generation).orElse("NONE"),code);
+                String notice=internalFailureNotice(context);
+                return finishStreamedUserFacingResponse(context,notice,state).withMetadata("mainModelAction",MainModelActionType.FINAL_ANSWER.name()).withMetadata("deterministicFailureNotice",true);
+            }
             state.finishedEvent=GenerationFinishedEvent.create(context.conversationId(),(System.nanoTime()-answerStarted)/1_000_000,context.brain().type(),context.model(),response.usage().promptTokens(),response.usage().completionTokens(),null);
             return finishStreamedUserFacingResponse(context,response.content(),state).withMetadata("mainModelAction",MainModelActionType.FINAL_ANSWER.name());
         }
@@ -247,6 +259,16 @@ public class ModelExecutionStage implements PipelineStage {
         streamAnswerChunk(context,receipt,state);
         state.finishedEvent=GenerationFinishedEvent.create(context.conversationId(),(System.nanoTime()-started)/1_000_000,context.brain().type(),context.model(),response==null?null:response.usage().promptTokens(),response==null?null:response.usage().completionTokens(),null);
         return finishStreamedUserFacingResponse(context,receipt,state).withMetadata("mainModelAction",MainModelActionType.FINAL_ANSWER.name()).withMetadata("admissionReceipt",true);
+    }
+
+    /** Honest last-resort reply when both routing and the conversational reply failed inside the model engine. */
+    private static String internalFailureNotice(PipelineContext context){
+        var sample=new StringBuilder(context.request().message());
+        context.conversation().stream().filter(m->m.role()==com.jarvis.common.memory.MessageRole.USER).forEach(m->sample.append(' ').append(m.content()));
+        boolean polish=sample.toString().matches("(?s).*[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ].*")||context.request().message().matches("(?is).*\\b(podaj|sprawdź|sprawdz|jaki|jaka|jakie|czy|mi|na|w|oraz|i)\\b.*");
+        return polish
+                ?"Nie udało mi się teraz przetworzyć tej prośby — wystąpił wewnętrzny błąd modelu językowego (niepoprawny format odpowiedzi). To nie jest problem z Twoimi integracjami — połączone usługi pozostają dostępne. Spróbuj proszę ponownie za chwilę."
+                :"I couldn't process this request just now because of an internal language-model error (invalid response format). Your integrations are not the problem and remain available. Please try again in a moment.";
     }
 
     /** Last-resort receipt when no valid acknowledgment could be generated; the admitted work continues. */

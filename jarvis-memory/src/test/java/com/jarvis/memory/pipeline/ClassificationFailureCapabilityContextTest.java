@@ -55,5 +55,15 @@ class ClassificationFailureCapabilityContextTest {
                 mock(ActiveModelService.class), new AttachmentRetrievalIntentDetector()).execute(routed);
         String prompt = String.join("\n", seen.getFirst().stream().map(ModelMessage::content).toList());
         assertThat(prompt).contains("AUTHORITATIVE_COMPANION_OBSERVATION").contains("calendar").contains("NOT because any capability or integration is missing");
+
+        // Screenshot 2026-12-01 01:27: the fallback reply hit the same engine error and the user saw
+        // "Cognitive pipeline failed". It must degrade to an honest notice instead.
+        var broken = mock(AIProvider.class);
+        when(broken.provider()).thenReturn("fake");
+        when(broken.toolChat(any(), anyList(), anyList(), any())).thenThrow(new AIProviderException("BACKEND_ERROR: {category=OUTPUT_PARSE_ERROR, message=peg-native}"));
+        var result = new ModelExecutionStage(List.of(broken), c -> "PROMPT", new MainModelActionParser(new ObjectMapper()), mock(CognitiveEventBus.class),
+                mock(ActiveModelService.class), new AttachmentRetrievalIntentDetector()).execute(routed);
+        assertThat(result.response()).contains("wewnętrzny błąd").contains("integracjami").doesNotContainIgnoringCase("niedostępn");
+        assertThat(result.metadata()).containsEntry("deterministicFailureNotice", true);
     }
 }
