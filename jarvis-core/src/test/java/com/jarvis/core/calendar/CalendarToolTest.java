@@ -122,6 +122,9 @@ class CalendarToolTest {
                     JsonNode sent = JSON.readTree(body);
                     response = "{\"id\":\"created1\",\"summary\":" + sent.path("summary") + ",\"start\":" + sent.path("start")
                             + ",\"end\":" + sent.path("end") + "}";
+                } else if (path.equals("/cal/calendars/" + PRIMARY + "/events/dentysta1/move") && method.equals("POST")) {
+                    calls.add("MOVE_TO " + query);
+                    response = "{\"id\":\"dentysta1\",\"summary\":\"Dentysta\",\"start\":{\"dateTime\":\"2026-10-15T10:00:00+02:00\"},\"end\":{\"dateTime\":\"2026-10-15T11:00:00+02:00\"}}";
                 } else if (path.equals("/cal/calendars/" + PRIMARY + "/events/dentysta1") && method.equals("GET")) {
                     response = "{\"id\":\"dentysta1\",\"summary\":\"Dentysta\",\"location\":\"Warszawa, Puławska 1\","
                             + "\"start\":{\"dateTime\":\"2026-10-15T10:00:00+02:00\"},\"end\":{\"dateTime\":\"2026-10-15T11:00:00+02:00\"}}";
@@ -287,6 +290,23 @@ class CalendarToolTest {
                 "Było: czwartek, 15 października 2026, 10:00–11:00", "Będzie: czwartek, 15 października 2026, 16:00–17:00");
         assertThat(calls).contains("PATCH /cal/calendars/" + PRIMARY + "/events/dentysta1");
         assertThat(bodies.getLast().path("end").path("dateTime").asText()).isEqualTo("2026-10-15T17:00:00+02:00");
+    }
+
+    /** Production 2026-12-01 20:17: "not in my calendar but the shared family one" - MOVE could not change the calendar. */
+    @Test
+    void movingAnEventToAnotherCalendar() {
+        call("owner", "EVENTS");
+        ToolResult result = call("owner", "MOVE", "index", 2, "calendar", "Praca");
+
+        assertThat(result.success()).as(result.message()).isTrue();
+        assertThat(result.changed()).isTrue();
+        assertThat(approvals.getFirst()).contains("Kalendarz: Owner → Praca");
+        assertThat(calls).contains("MOVE_TO destination=work@group.calendar.google.com");
+        assertThat(calls).noneMatch(call -> call.startsWith("PATCH"));
+
+        ToolResult readOnly = call("owner", "MOVE", "index", 2, "calendar", "Święta");
+        assertThat(readOnly.success()).isFalse();
+        assertThat(readOnly.message()).contains("read-only");
     }
 
     @Test

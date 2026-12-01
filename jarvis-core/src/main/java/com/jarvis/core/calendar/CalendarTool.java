@@ -138,10 +138,11 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
                         arg("location", "Place"), arg("description", "Notes"),
                         intArg("reminderMinutes", "Pop-up reminder this many minutes before (default: the calendar's default)"),
                         arg("calendar", "Calendar name; empty = the primary calendar")),
-                op("MOVE", "Change an event from the last EVENTS list (index): new time and/or title/place. The user must approve it "
-                        + "on their PC.", ToolSafetyLevel.WRITE, false,
+                op("MOVE", "Change an event from the last EVENTS list (index): new time, title/place and/or move it to another "
+                        + "calendar (e.g. a shared family calendar). The user must approve it on their PC.", ToolSafetyLevel.WRITE, false,
                         intArg("index", "Event number from the last EVENTS list"), arg("start", "New start (keeps the length unless end is given)"),
-                        arg("end", "New end"), arg("title", "New title"), arg("location", "New place")),
+                        arg("end", "New end"), arg("title", "New title"), arg("location", "New place"),
+                        arg("calendar", "Destination calendar name to move the event to (see CALENDARS); empty = keep its calendar")),
                 op("TASKS", "Open Google Tasks (to-dos), dated first then undated, with taskIndex numbers for COMPLETE_TASK. With a "
                         + "range: only tasks due in it plus overdue ones.", ToolSafetyLevel.READ, false,
                         day, from, to, days, arg("list", "Task list name; empty = all lists")),
@@ -478,8 +479,12 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
         checkSpan(start, end);
         String title = text(args, "title").isBlank() ? current.title() : text(args, "title");
         String location = text(args, "location").isBlank() ? current.location() : text(args, "location");
-        if (start.equals(current.start()) && end.equals(current.end()) && title.equals(current.title()) && location.equals(current.location())) {
-            throw new GoogleException("Nothing to change: give a new start, end, title or location.");
+        CalendarClient.CalendarInfo target = text(args, "calendar").isBlank() ? calendar : client.chooseCalendars(user, text(args, "calendar"), true).getFirst();
+        if (!target.writable()) throw new GoogleException("The calendar " + target.name() + " is read-only; the event cannot be moved there.");
+        boolean calendarChange = !target.id().equals(calendar.id());
+        boolean detailsChange = !(start.equals(current.start()) && end.equals(current.end()) && title.equals(current.title()) && location.equals(current.location()));
+        if (!detailsChange && !calendarChange) {
+            throw new GoogleException("Nothing to change: give a new start, end, title, location or calendar.");
         }
         List<String> conflicts = conflicts(user, start, end, current.id());
         StringBuilder detail = new StringBuilder("Wydarzenie: ").append(current.title())
@@ -488,6 +493,7 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
         if (!title.equals(current.title())) detail.append("\nNowy tytuł: ").append(title);
         if (!location.equals(current.location())) detail.append("\nNowe miejsce: ").append(location);
         detail.append("\nKalendarz: ").append(calendar.name());
+        if (calendarChange) detail.append(" → ").append(target.name());
         if (!conflicts.isEmpty()) detail.append("\nUwaga, koliduje z: ").append(String.join("; ", conflicts));
         if (!device.approve("Jarvis chce zmienić wydarzenie w kalendarzu", detail.toString())) {
             return Map.of("declined", true);
@@ -497,7 +503,10 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
         body.put("end", client.googleTime(end, allDay));
         if (!title.equals(current.title())) body.put("summary", title);
         if (!location.equals(current.location())) body.put("location", location);
-        Map<String, Object> result = new LinkedHashMap<>(describe(client.patch(user, calendar, current.id(), body)));
+        CalendarClient.CalendarEvent updated = detailsChange ? client.patch(user, calendar, current.id(), body) : current;
+        if (calendarChange) updated = client.move(user, calendar, current.id(), target);
+        Map<String, Object> result = new LinkedHashMap<>(describe(updated));
+        if (calendarChange) result.put("calendarMovedFrom", calendar.name());
         result.put("moved", true);
         result.put("changed", true);
         if (!conflicts.isEmpty()) result.put("conflicts", conflicts);

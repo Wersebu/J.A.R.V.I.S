@@ -114,6 +114,7 @@ class CalendarWriteRoutingTest {
         assertFalse(SemanticOrchestrator.WRITE_REQUEST.matcher("podaj pogode na jutro w warszawie").find());
         assertTrue(SemanticOrchestrator.WRITE_REQUEST.matcher("zapisz obiad u babci patrycji na 26 grudnia").find());
         assertTrue(SemanticOrchestrator.WRITE_REQUEST.matcher("Dodaj spotkanie jutro o 10").find());
+        assertTrue(SemanticOrchestrator.WRITE_REQUEST.matcher("a możesz ustawić to jako familijne?").find());
     }
 
     /** Production 2026-12-01 19:23: REFRESH_REQUIRED made the router answer DIRECT "refresh the connection first". */

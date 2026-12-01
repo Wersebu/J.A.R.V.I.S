@@ -8,7 +8,7 @@ class WriteClaimTest {
     @Test
     void completionClaimsAreRecognized() {
         for (String claim : new String[]{"Zapisano wydarzenie: obiad u babci Patrycji w dniu 26 grudnia.", "Dodałem obiad do kalendarza.",
-                "Wydarzenie zostało dodane.", "Przeniosłem spotkanie na 15:00.", "I've added the event.", "The event was created."}) {
+                "Wydarzenie zostało dodane.", "Przeniosłem spotkanie na 15:00.", "I've added the event.", "The event was created.", "Zapisano zmianę: wydarzenie zostało oznaczone jako rodzinne.", "Ustawiłem wydarzenie jako rodzinne."}) {
             assertTrue(WriteClaim.claims(claim), claim);
         }
     }
@@ -16,7 +16,7 @@ class WriteClaimTest {
     @Test
     void readsAndRefusalsAreNotClaims() {
         for (String text : new String[]{"Na grudzień zaplanowano: Wyjazd Grudzien, Wigilia.", "Utworzono 3 grudnia 2026 (data maila).",
-                "Kurs EUR 4,4522 PLN", "Nie mogę dodać wydarzenia bez Twojej zgody.", "Nic nie zostało zapisane."}) {
+                "Kurs EUR 4,4522 PLN", "Nie mogę dodać wydarzenia bez Twojej zgody.", "Nic nie zostało zapisane.", "Nie zapisałem tego wydarzenia.", WriteClaim.notPerformed("zapisz obiad")}) {
             assertFalse(WriteClaim.claims(text), text);
         }
     }

@@ -342,7 +342,7 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
     /** One-shot grounding reconsideration (each guarded by its own flag): a hint, not a consumed content attempt. */
     static final class Reconsider extends IllegalArgumentException{Reconsider(String message){super(message);}}
     /** Verbs of a request to create, change or send something (Polish and English). */
-    static final java.util.regex.Pattern WRITE_REQUEST=java.util.regex.Pattern.compile("(?iuU)\\b(zapisz|zapisać|zapisac|dodaj|dodać|dodac|utw[oó]rz|stw[oó]rz|zaplanuj|wpisz|przenie[sś]|przesu[nń]|zmie[nń]|usu[nń]|wy[sś]lij|odpisz|oznacz|zarezerwuj|add|create|schedule|save|move|reschedule|delete|remove|send|reply|book)\\b");
+    static final java.util.regex.Pattern WRITE_REQUEST=java.util.regex.Pattern.compile("(?iuU)\\b(zapisz|zapisać|zapisac|dodaj|dodać|dodac|utw[oó]rz|stw[oó]rz|zaplanuj|wpisz|ustaw|ustawić|ustawic|przestaw|przypisz|zaktualizuj|przenie[sś]|przesu[nń]|zmie[nń]|usu[nń]|wy[sś]lij|odpisz|oznacz|zarezerwuj|add|create|schedule|save|move|reschedule|delete|remove|send|reply|book)\\b");
     /** Words of an explicit account connection/authorization request (Polish and English). */
     static final java.util.regex.Pattern SETUP_REQUEST=java.util.regex.Pattern.compile("(?iu)(po[lł][aą]cz|pod[lł][aą]cz|od[lł][aą]cz|roz[lł][aą]cz|autoryz|zaloguj|wyloguj|uprawnie|konfigur|zgod[aęy]|connect|authori[sz]|log\\s*in|sign\\s*in|log\\s*out|set\\s*up|setup|permission|consent)");
     /** How an operational decision is requested from the engine. Every mode feeds the same validator. */

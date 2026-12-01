@@ -118,6 +118,11 @@ public class CalendarClient {
         return event(calendar, request(user, "POST", "calendars/" + encode(calendar.id()) + "/events", body));
     }
 
+    /** Moves an event to another calendar (Google events.move); the event keeps its id, time and details. */
+    public CalendarEvent move(String user, CalendarInfo from, String eventId, CalendarInfo to) {
+        return event(to, request(user, "POST", "calendars/" + encode(from.id()) + "/events/" + eventId(eventId) + "/move?destination=" + encode(to.id()), null));
+    }
+
     public CalendarEvent patch(String user, CalendarInfo calendar, String eventId, Map<String, Object> body) {
         return event(calendar, request(user, "PATCH", "calendars/" + encode(calendar.id()) + "/events/" + eventId(eventId), body));
     }

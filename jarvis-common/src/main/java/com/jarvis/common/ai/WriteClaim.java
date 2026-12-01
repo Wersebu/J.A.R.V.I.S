@@ -11,8 +11,9 @@ import java.util.regex.Pattern;
  */
 public final class WriteClaim {
     private static final Pattern CLAIM = Pattern.compile("(?iuU)\\b("
-            + "(zapisa|doda|utworzy|zaplanowa|wpisa|wysła|wysla|zmieni|usun|przesun|przesunął|przeniosł|przenios)(łem|łam|lem|lam)"
-            + "|(zapisano|dodano|utworzono) (wydarzenie|zadanie|spotkanie|przypomnienie|wiadomość|wiadomosc)"
+            + "(?<!\\bnie )(zapisa|doda|utworzy|zaplanowa|wpisa|wysła|wysla|zmieni|usun|przesun|przesunął|przeniosł|przenios|ustawi|oznaczy|zaktualizowa)(łem|łam|lem|lam)"
+            + "|(zapisano|dodano|utworzono|przeniesiono|zmieniono|ustawiono|oznaczono|wprowadzono) (wydarzenie|zadanie|spotkanie|przypomnienie|wiadomość|wiadomosc|zmian\\w*)"
+            + "|(?<!\\bnie )(zostało|zostalo|została|zostala|zostały|zostaly) (zapisane|zapisana|dodane|dodana|utworzone|utworzona|przeniesione|przeniesiona|zmienione|zmieniona|ustawione|ustawiona|oznaczone|oznaczona|wysłane|wysłana|wyslane|wyslana|usunięte|usunięta|zaktualizowane|zaktualizowana)"
             + "|(wydarzenie|zadanie|spotkanie|przypomnienie|wiadomość|wiadomosc) (zostało |zostalo )?(zapisane|dodane|utworzone|przeniesione|wysłane|wyslane)"
             + "|i(?:'ve| have)? (?:added|created|saved|scheduled|moved|sent)|(?:event|task|meeting|message) (?:was |has been )?(?:added|created|saved|scheduled|moved|sent))\\b");
     /** Operations that change account wiring, not the user's data. */
