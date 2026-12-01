@@ -572,14 +572,14 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
                 if(result==null){
                     var previous=history.find(parent.owner,"task-stream",id).map(d->readMap(d.body())).orElse(Map.of());
                     var streamed=new StringBuilder(Objects.toString(previous.get("text"),""));var fragments=new java.util.concurrent.atomic.AtomicInteger(((Number)previous.getOrDefault("chunks",0)).intValue());var generationStarted=System.nanoTime();
-                    boolean hold=askBeforeDelivery;
+                    boolean hold=holdResults(children);
                     java.util.function.Consumer<String> visible=hold?chunk->{if(chunk!=null)streamed.append(chunk);}:chunk->{if(chunk==null||chunk.isEmpty())return;streamed.append(chunk);history.put(document(parent.owner,"task-stream",id,Map.of("text",streamed.toString(),"chunks",fragments.get()+1)));var payload=new LinkedHashMap<String,Object>();payload.put("messageId",TaskResultDelivery.messageId(parent.owner,parent.task.conversationId(),id).toString());payload.put("conversationId",parent.task.conversationId());payload.put("requestId",id);payload.put("taskId",root.taskId());payload.put("text",chunk);payload.put("index",fragments.incrementAndGet());payload.put("elapsedMs",(System.nanoTime()-generationStarted)/1_000_000);payload.put("persisted",false);record(parent.owner,"assistant.message.delta",root.taskId(),payload);};
-                    var evidence=new StringBuilder();var outcomes=new ArrayList<Map<String,Object>>();int limit=Math.max(100,com.jarvis.common.ai.ModelContextBudget.scaled(12000,inferenceControl)/Math.max(1,children.size()));
+                    var evidence=new StringBuilder();var outcomes=new ArrayList<Map<String,Object>>();var fullOutcomes=new ArrayList<Map<String,Object>>();int limit=Math.max(100,com.jarvis.common.ai.ModelContextBudget.scaled(12000,inferenceControl)/Math.max(1,children.size()));
                     for(var child:children){var item=new LinkedHashMap<String,Object>();String value=Objects.toString(child.task.result(),"");item.put("taskId",child.task.taskId());item.put("name",taskName(child));if(history.find(child.owner,"coverage-followup",child.task.taskId()).isPresent())item.put("purpose","GAP_INVESTIGATION");item.put("state",child.task.state());item.put("result",value.substring(0,Math.min(value.length(),limit)));item.put("truncated",value.length()>limit);item.put("error",child.task.error());item.put("recovery",recoverySummary(child));item.put("resultRef","/api/v1/companion/tasks/"+child.task.taskId()+"/result");item.put("evidence",history.documents(child.owner,"evidence",child.task.taskId()+"/").stream().map(d->readMap(d.body())).toList());
                         item.put("validation",history.find(child.owner,"deliverable-validation",child.task.taskId()).map(d->readMap(d.body())).orElse(Map.of("status","NOT_APPLICABLE")));
                         var sources=com.jarvis.tools.runtime.SourceEvidenceLedger.sources(com.jarvis.tools.runtime.SourceEvidenceLedger.rows(history,child.owner,child.task.taskId()));
                         item.put("sources",sources.stream().filter(s->"PAGE_READ".equals(s.get("verification"))).findAny().isPresent()?sources.stream().filter(s->"PAGE_READ".equals(s.get("verification"))).limit(8).toList():sources.stream().limit(5).toList());
-                        outcomes.add(item);}
+                        outcomes.add(item);var full=new LinkedHashMap<String,Object>(item);full.put("result",value);full.put("truncated",false);fullOutcomes.add(full);}
                     var envelope=new LinkedHashMap<String,Object>();envelope.put("originalRequest",parent.submission.request().message());
                     var rootContract=history.find(parent.owner,"deliverable-contract",root.taskId()).map(d->readMap(d.body())).orElse(Map.of());
                     if(!String.valueOf(rootContract.getOrDefault("resolvedIntent","")).isBlank())envelope.put("resolvedIntent",rootContract.get("resolvedIntent"));
@@ -588,7 +588,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
                     history.find(parent.owner,"coverage-verification",root.taskId()).ifPresent(d->envelope.put("coverage",readMap(d.body()).get("report")));
                     evidence.append(mapper.writeValueAsString(envelope));
                     if(!hold)record(parent.owner,"assistant.message.generation.started",root.taskId(),Map.of("conversationId",parent.task.conversationId(),"requestId",id,"taskId",root.taskId(),"agentId",root.taskId(),"messageId",TaskResultDelivery.messageId(parent.owner,parent.task.conversationId(),id).toString(),"role","MAIN_CONVERSATION"));
-                    String synthesis;try{if(!previous.isEmpty())throw new IllegalStateException("Recovered interrupted synthesis; preserving the visible prefix instead of regenerating it");String[] generated={null};var started=Instant.now();AgentScope.run(new AgentScope.Scope(root.taskId(),root.taskId(),0,Set.of(),true),()->{try{generated[0]=resultDelivery.synthesize(parent.owner,parent.task.conversationId(),evidence.toString(),visible);}finally{history.put(document(parent.owner,"agent-telemetry",root.taskId(),Map.of("taskId",root.taskId(),"startedAt",started,"finishedAt",Instant.now(),"phase","AGGREGATION","tokens",AgentScope.measured())));}});synthesis=Objects.requireNonNull(generated[0],"Empty synthesis");if(synthesis.isBlank())throw new IllegalStateException("Empty main-agent response");}catch(Exception failure){
+                    String synthesis;try{if(!previous.isEmpty())throw new IllegalStateException("Recovered interrupted synthesis; preserving the visible prefix instead of regenerating it");String[] generated={null};var started=Instant.now();AgentScope.run(new AgentScope.Scope(root.taskId(),root.taskId(),0,Set.of(),true),()->{try{generated[0]=outcomes.stream().anyMatch(o->Boolean.TRUE.equals(o.get("truncated")))&&fullOutcomes.size()>1?synthesizeSections(parent,envelope,fullOutcomes,visible):resultDelivery.synthesize(parent.owner,parent.task.conversationId(),evidence.toString(),visible);}finally{history.put(document(parent.owner,"agent-telemetry",root.taskId(),Map.of("taskId",root.taskId(),"startedAt",started,"finishedAt",Instant.now(),"phase","AGGREGATION","tokens",AgentScope.measured())));}});synthesis=Objects.requireNonNull(generated[0],"Empty synthesis");if(synthesis.isBlank())throw new IllegalStateException("Empty main-agent response");}catch(Exception failure){
                         LOG.warn("Root synthesis failed (taskId={} cause={}: {} protocolCategory={}); {}",root.taskId(),failure.getClass().getSimpleName(),failure.getMessage(),com.jarvis.common.ai.GenerationProtocolFailure.of(failure).orElse("NONE"),streamed.isEmpty()&&previous.isEmpty()?"retrying with compact context":"exact independent outcomes retained",failure);
                         String recovered=null;
                         // Nothing shown yet: one compact attempt (policy + outcomes, no long prompt/history) before degrading.
@@ -607,7 +607,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
                         if(!hold)record(parent.owner,"assistant.message.generation.finished",root.taskId(),Map.of("messageId",TaskResultDelivery.messageId(parent.owner,parent.task.conversationId(),id).toString(),"conversationId",parent.task.conversationId(),"requestId",id,"generationCompletedMs",(System.nanoTime()-generationStarted)/1_000_000,"answerChunks",fragments.get(),"characters",result.length()));
                     }
                 }
-                if((askBeforeDelivery?offer(parent,root,id):deliver(parent,id,"AGGREGATE",result)))synchronized(this){boolean complete=history.find(parent.owner,"task-synthesis-status",id).isEmpty()&&children.size()>=root.expectedAgents()&&!children.isEmpty()&&children.stream().allMatch(c->c.task.state().equals("COMPLETED"));if(complete&&plans!=null)complete=plans.verifiedComplete(parent.owner,parent.task.taskId());boolean partial=children.stream().anyMatch(c->c.task.result()!=null&&!c.task.result().isBlank());change(parent,complete?"COMPLETED":partial?"PARTIALLY_COMPLETED":"FAILED",result,complete?null:"Co najmniej jeden agent nie spełnił celu");}
+                if((holdResults(children)?offer(parent,root,id):deliver(parent,id,"AGGREGATE",result)))synchronized(this){boolean complete=history.find(parent.owner,"task-synthesis-status",id).isEmpty()&&children.size()>=root.expectedAgents()&&!children.isEmpty()&&children.stream().allMatch(c->c.task.state().equals("COMPLETED"));if(complete&&plans!=null)complete=plans.verifiedComplete(parent.owner,parent.task.taskId());boolean partial=children.stream().anyMatch(c->c.task.result()!=null&&!c.task.result().isBlank());change(parent,complete?"COMPLETED":partial?"PARTIALLY_COMPLETED":"FAILED",result,complete?null:"Co najmniej jeden agent nie spełnił celu");}
             }catch(Exception failure){LOG.error("Root aggregation deferred; durable state retained",failure);}
         }
     }
@@ -672,6 +672,8 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
      */
     @Value("${jarvis.companion.results.ask-before-delivery:true}") private boolean askBeforeDelivery;
     public void askBeforeDelivery(boolean value){askBeforeDelivery=value;}
+    /** Only read-only results are held: the outcome of an action the user ordered (e.g. a calendar event added) is reported at once. */
+    private boolean holdResults(List<Entry> children){return askBeforeDelivery&&children.stream().allMatch(c->c.scope==null||c.scope.replaySafe());}
     private boolean offer(Entry parent,Root root,String synthesisId){
         String original=Objects.toString(parent.submission.request().message(),"");
         boolean polish=original.matches("(?s).*[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ].*")||original.matches("(?is).*\\b(podaj|sprawdź|sprawdz|kurs|pogod\\w*|ostatnie|co|mamy|jaki|jaka|jakie|oraz|i)\\b.*");
@@ -711,6 +713,23 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
             LOG.info("RESULTS_RELEASED rootTaskId={} conversationId={} requestId={} characters={}",rootId,conversation,requestId,text.length());
         }
         return answer.length()==0?null:answer.toString();
+    }
+    /**
+     * Results that do not fit one generation are never cut: each outcome gets its own synthesis call with its
+     * complete result, and the sections form one reply (production 2026-12-01 18:36: "events after #6 omitted").
+     */
+    private String synthesizeSections(Entry parent,Map<String,Object> envelope,List<Map<String,Object>> outcomes,java.util.function.Consumer<String> visible){
+        var reply=new StringBuilder();
+        for(int i=0;i<outcomes.size();i++){
+            var section=new LinkedHashMap<String,Object>(envelope);
+            section.put("outcomes",List.of(outcomes.get(i)));
+            section.put("section",Map.of("index",i+1,"of",outcomes.size()));
+            if(i>0){visible.accept("\n\n");reply.append("\n\n");}
+            String json;try{json=mapper.writeValueAsString(section);}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Cannot encode synthesis section",e);}
+            reply.append(resultDelivery.synthesize(parent.owner,parent.task.conversationId(),json,visible));
+        }
+        LOG.info("SECTIONED_SYNTHESIS rootTaskId={} sections={} characters={}",parent.task.taskId(),outcomes.size(),reply.length());
+        return reply.toString();
     }
     public synchronized Map<String,Object> metrics(String owner){
         var own=list(owner);var result=new LinkedHashMap<String,Object>();

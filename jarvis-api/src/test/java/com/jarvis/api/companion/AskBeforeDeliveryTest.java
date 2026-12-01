@@ -57,4 +57,28 @@ class AskBeforeDeliveryTest {
             assertThat(delivered).hasSize(1);
         }
     }
+
+    /** The result of an action the user ordered (a calendar event added) is reported at once, never held. */
+    @Test
+    void writeActionResultsAreDeliveredImmediately() throws Exception {
+        var chat = mock(ChatService.class);
+        when(chat.chat(any())).thenReturn(new ChatResponse("Dodano: Obiad u babci Patrycji, 26 grudnia"));
+        var store = new InMemoryCompanionStore();
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        try (var tasks = new CompanionTasks(chat, 1)) {
+            tasks.configureHistory(store, mapper, new DynamicPlanService(store, mapper), 30);
+            tasks.askBeforeDelivery(true);
+            var delivery = mock(TaskResultDelivery.class);
+            var kinds = new ArrayList<String>();
+            when(delivery.deliver(anyString(), anyString(), anyString(), anyString(), any())).thenAnswer(i -> { kinds.add(i.getArgument(2)); return TaskResultDelivery.Status.DELIVERED; });
+            when(delivery.synthesize(anyString(), anyString(), anyString(), any())).thenReturn("Dodałem obiad u babci Patrycji na 26 grudnia.");
+            ReflectionTestUtils.setField(tasks, "resultDelivery", delivery);
+            var root = tasks.submitOrchestration("alice", "conversation", "request", "zapisz obiad u babci patrycji na 26 grudnia",
+                    List.of(new AutonomousOrchestration.Agent("cal", "Dodanie wydarzenia", "add", List.of("calendar__create"), List.of())), Set.of("calendar__events"));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+            while (tasks.get("alice", root.taskId()).state().equals("RUNNING") && System.nanoTime() < deadline) Thread.sleep(10);
+            assertThat(kinds).singleElement().satisfies(k -> assertThat(k).startsWith("task-group/"));
+            assertThat(tasks.hasPendingResults("alice", "conversation")).isFalse();
+        }
+    }
 }

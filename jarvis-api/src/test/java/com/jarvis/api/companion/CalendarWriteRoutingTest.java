@@ -1,0 +1,82 @@
+package com.jarvis.api.companion;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jarvis.common.ai.*;
+import com.jarvis.common.companion.AutonomousOrchestration;
+import com.jarvis.common.companion.InMemoryCompanionStore;
+import com.jarvis.tools.runtime.NativeToolSchemaMapper;
+import com.jarvis.tools.runtime.ToolIntent;
+import com.jarvis.tools.schema.*;
+import org.junit.jupiter.api.Test;
+
+import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+/** Production 2026-12-01 18:52: "zapisz obiad u babci patrycji na 26 grudnia" became INTEGRATION_SETUP, then a refusal. */
+class CalendarWriteRoutingTest {
+    private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+    private final AIProvider provider = mock(AIProvider.class);
+    private final CompanionTasks tasks = mock(CompanionTasks.class);
+    private final Brain brain = new Brain(BrainType.FAST, "fake", "m", "");
+
+    private SemanticOrchestrator engine() {
+        when(provider.provider()).thenReturn("fake");
+        var schemas = mock(NativeToolSchemaMapper.class);
+        when(schemas.definitions(ToolIntent.NO_TOOL)).thenReturn(List.of());
+        var registry = mock(ToolRegistry.class);
+        when(registry.definitions()).thenReturn(List.of(new ToolDefinition("calendar", "The user's connected Google Calendar", List.of(
+                new ToolOperationDefinition("CONNECT", "Connect Google Calendar", List.of(), true, ToolSafetyLevel.WRITE).setup(),
+                new ToolOperationDefinition("EVENTS", "Events in a range", List.of(), false, ToolSafetyLevel.READ),
+                new ToolOperationDefinition("CREATE", "Add an event; the user approves it on the PC", List.of(), true, ToolSafetyLevel.WRITE)))));
+        return new SemanticOrchestrator(List.of(provider), schemas, registry, tasks, new InMemoryCompanionStore(), mapper, true);
+    }
+
+    private ModelResponse decision(Map<String, Object> value) throws Exception {
+        return new ModelResponse(mapper.writeValueAsString(value), "", List.of(), "stop", new ModelUsage(1, 1, 2));
+    }
+
+    @Test
+    void writeRequestRoutedAsSetupIsReconsideredIntoTheWriteOperation() throws Exception {
+        var engine = engine();
+        var sent = new ArrayList<List<ModelMessage>>();
+        var calls = new AtomicInteger();
+        var setup = Map.<String, Object>of("action", "INTEGRATION_SETUP", "currentIntent", "Add event 'Obiad u babci Patrycji' on 26 December", "answer", "", "relation", "NEW",
+                "families", List.of("calendar"), "operations", List.of(), "deliverables", List.of());
+        var create = Map.<String, Object>of("action", "TOOLS", "currentIntent", "Add event 'Obiad u babci Patrycji' on 26 December", "answer", "", "relation", "NEW",
+                "families", List.of("calendar"), "operations", List.of("calendar__create"), "deliverables", List.of());
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenAnswer(i -> {
+            sent.add(List.copyOf(i.getArgument(1)));
+            return decision(calls.incrementAndGet() == 1 ? setup : create);
+        });
+        when(tasks.submitOrchestration(anyString(), anyString(), anyString(), anyString(), anyList(), anySet(), anyBoolean()))
+                .thenReturn(new CompanionTasks.Task("root", "CONVERSATION", "RUNNING", 50, null, java.time.Instant.now(), java.time.Instant.now(), null, null));
+        var outcome = engine.orchestrate("owner", "c", "r", AutonomousOrchestration.Context.current("zapisz obiad u babci patrycji na 26 grudnia"), brain);
+        assertEquals("DELEGATE", outcome.action(), "a calendar write runs as a scoped worker; the tool asks for approval");
+        @SuppressWarnings("unchecked") var agents = (org.mockito.ArgumentCaptor<List<AutonomousOrchestration.Agent>>) (Object) org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(tasks).submitOrchestration(anyString(), anyString(), anyString(), anyString(), agents.capture(), anySet(), anyBoolean());
+        assertTrue(agents.getValue().getFirst().tools().contains("calendar__create"), agents.getValue().getFirst().tools().toString());
+        assertFalse(agents.getValue().getFirst().tools().contains("calendar__connect"));
+        String repair = String.join("\n", sent.get(1).stream().map(ModelMessage::content).toList());
+        assertTrue(repair.contains("calendar__create") && repair.contains("only for an explicit request to connect"), repair);
+        assertTrue(String.join("\n", sent.get(0).stream().map(ModelMessage::content).toList()).contains("e.g. calendar__create"), "router prompt explains writes are TOOLS");
+    }
+
+    @Test
+    void explicitConnectRequestStaysSetup() throws Exception {
+        var engine = engine();
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenReturn(decision(Map.of("action", "INTEGRATION_SETUP", "currentIntent", "Connect Google Calendar", "answer", "", "relation", "NEW",
+                "families", List.of("calendar"), "operations", List.of("calendar__connect"), "deliverables", List.of())));
+        assertEquals("INTEGRATION_SETUP", engine.orchestrate("owner", "c", "r2", AutonomousOrchestration.Context.current("połącz mój kalendarz google"), brain).action());
+        verify(provider, times(1)).toolChat(any(), anyList(), anyList(), any());
+    }
+
+    @Test
+    void conversationStateNamesWriteOperations() {
+        var state = engine().conversationState("owner", "c");
+        assertTrue(String.valueOf(state.get("capabilities")).contains("writeOperations=[CREATE]"), String.valueOf(state.get("capabilities")));
+    }
+}
