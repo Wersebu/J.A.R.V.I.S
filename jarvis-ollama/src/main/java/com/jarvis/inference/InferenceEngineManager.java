@@ -38,6 +38,8 @@ public class InferenceEngineManager implements InferenceControl {
  private final java.util.concurrent.atomic.AtomicLong revision=new java.util.concurrent.atomic.AtomicLong();
  private volatile Map<String,Object> lastMetrics=Map.of();
  private volatile int unhealthySamples;
+ /** Upper bound of llama.cpp total context (all slots); the per-slot bound is the longest context current models train for. */
+ static final int MAX_TOTAL_CONTEXT=1_048_576,MAX_CONTEXT_PER_SLOT=131_072;
  private volatile int observedContextPerSlot;
  @Override public int contextPerRequest(Selection snapshot){int configured=InferenceControl.super.contextPerRequest(snapshot);var active=selected;return active!=null&&active.configurationId().equals(snapshot.configurationId())&&observedContextPerSlot>0?Math.min(configured,observedContextPerSlot):configured;}
  private void observeLimits(Map<String,Object> parameters){
@@ -113,8 +115,10 @@ public class InferenceEngineManager implements InferenceControl {
   if(!engine.equals("llamacpp"))throw new AIProviderException("UNKNOWN_ENGINE");
   Set<String> allowed=Set.of("contextSize","maxOutputTokens","temperature","topP","topK","repeatPenalty","seed","reasoning","reasoningEffort","timeoutSeconds","gpuLayers","gpuBudgetMiB","cpuThreads","batchSize","microBatchSize","flashAttention","cacheTypeK","cacheTypeV","parallelSlots","chatTemplate","jinja","mmproj","memoryMapping","declaredCapabilities");
   if(!allowed.containsAll(p.keySet()))throw new AIProviderException("UNSUPPORTED_PARAMETERS");
-  bounded(p,"contextSize",512,32768,4096);bounded(p,"maxOutputTokens",1,16384,1024);bounded(p,"timeoutSeconds",1,1800,120);
+  bounded(p,"contextSize",512,MAX_TOTAL_CONTEXT,4096);bounded(p,"maxOutputTokens",1,16384,1024);bounded(p,"timeoutSeconds",1,1800,120);
   bounded(p,"gpuLayers",0,200,0);bounded(p,"gpuBudgetMiB",0,16384,0);if(p.containsKey("cpuThreads"))bounded(p,"cpuThreads",1,64,8);if(p.containsKey("batchSize"))bounded(p,"batchSize",1,4096,512);if(p.containsKey("microBatchSize"))bounded(p,"microBatchSize",1,512,128);bounded(p,"parallelSlots",1,16,1);
+  // The real ceiling is the model's own sequence length and the GPU memory, not a fixed total (was 32768 = 10.9k per slot at 3 slots).
+  if(((Number)p.get("contextSize")).intValue()/((Number)p.get("parallelSlots")).intValue()>MAX_CONTEXT_PER_SLOT)throw new AIProviderException("INVALID_PARAMETER: contextSize per slot exceeds "+MAX_CONTEXT_PER_SLOT);
   if(((Number)p.get("gpuLayers")).intValue()>0&&((Number)p.get("gpuBudgetMiB")).intValue()<1)throw new AIProviderException("INSUFFICIENT_OR_UNVERIFIED_VRAM: measured gpuBudgetMiB is required before GPU activation; active engine was not unloaded");
   if(((Number)p.get("maxOutputTokens")).intValue()>=((Number)p.get("contextSize")).intValue()/((Number)p.get("parallelSlots")).intValue())throw new AIProviderException("INVALID_OUTPUT_CONTEXT_BUDGET");
   if(p.containsKey("microBatchSize")&&p.containsKey("batchSize")&&((Number)p.get("microBatchSize")).intValue()>((Number)p.get("batchSize")).intValue())throw new AIProviderException("INVALID_BATCH_SIZE");
@@ -195,7 +199,7 @@ public class InferenceEngineManager implements InferenceControl {
  private void publish(String owner,String operation){lastOperationId=operation;long currentRevision=revision.incrementAndGet();if(owner!=null){var sink=events.getIfAvailable();if(sink!=null)sink.record(owner,"inference.operation.updated",null,Map.of("operationId",operation,"revision",currentRevision,"status",status,"selection",selection(),"error",error));}}
  public Map<String,Object> parameterSchema(){
   Map<String,Object> schema=new LinkedHashMap<>();
-  schema.put("contextSize",Map.of("type","integer","minimum",512,"maximum",32768,"default",4096,"requiresReload",true));
+  schema.put("contextSize",Map.of("type","integer","minimum",512,"maximum",MAX_TOTAL_CONTEXT,"default",4096,"requiresReload",true));
   schema.put("maxOutputTokens",Map.of("type","integer","minimum",1,"maximum",16384,"default",1024));
   schema.put("parallelSlots",Map.of("type","integer","minimum",1,"maximum",16,"default",1,"requiresReload",true));
   schema.put("gpuLayers",Map.of("type","integer","minimum",0,"maximum",200,"default",0));

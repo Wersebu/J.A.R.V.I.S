@@ -23,4 +23,12 @@ class InferenceEngineManagerTest {
  @Test void capabilityValidationIsConservative(){assertThatThrownBy(()->manager.validateCapabilities(List.of(),List.of(new NativeToolDefinition("x","",Map.of())),Map.of())).hasMessageContaining("TOOLS");}
  @Test void unavailableOllamaPreventsLoadingSecondEngine()throws Exception{gguf("a.gguf");assertThatThrownBy(()->manager.switchTo("llamacpp","a.gguf",Map.of("contextSize",4096))).hasMessageContaining("ROLLBACK_FAILED");verify(process,never()).start(any(),any(),any());assertThat(manager.state().get("status")).isEqualTo("ERROR");}
  @Test void corruptedConfigurationDoesNotPretendRestoreSucceeded()throws Exception{Files.writeString(root.resolve("config.json"),"bad json");manager.restore();assertThat(manager.state().get("error").toString()).contains("CONFIGURATION_RESTORE_FAILED");assertThat(manager.selection().engine()).isEqualTo("ollama");}
+ /** Production 2026-12-01: 98304 (3 x 32k) was rejected as INVALID_PARAMETER: contextSize by a fixed 32768 total bound. */
+ @Test void largeContextIsBoundedByModelLengthPerSlotNotAFixedTotal()throws Exception{
+  var validate=InferenceEngineManager.class.getDeclaredMethod("validate",String.class,Map.class);validate.setAccessible(true);
+  @SuppressWarnings("unchecked") var accepted=(Map<String,Object>)validate.invoke(manager,"llamacpp",Map.of("contextSize",98304,"parallelSlots",3,"maxOutputTokens",4096));
+  assertThat(accepted).containsEntry("contextSize",98304);
+  assertThatThrownBy(()->validate.invoke(manager,"llamacpp",Map.of("contextSize",524288,"parallelSlots",2,"maxOutputTokens",4096)))
+   .hasRootCauseInstanceOf(AIProviderException.class).rootCause().hasMessageContaining("per slot exceeds 131072");
+ }
 }

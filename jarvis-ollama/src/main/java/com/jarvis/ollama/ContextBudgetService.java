@@ -44,7 +44,9 @@ public class ContextBudgetService implements InferenceContextPolicy {
         int output=profile.outputTokens();
         var control=engines==null?null:engines.getIfAvailable();
         if(control!=null){var selection=activeSelection();if(selection.engine().equals(brain.provider())){
-            if(selection.parameters().containsKey("contextSize"))physical=Math.min(physical,control.contextPerRequest(selection));
+            // A llama.cpp slot is the real per-request window; physical-context-window is Ollama's num_ctx and must not
+            // cap it (it held a 32k slot at 24576).
+            if(selection.parameters().containsKey("contextSize"))physical=Math.min(max,control.contextPerRequest(selection));
             output=Math.min(output,((Number)selection.parameters().getOrDefault("maxOutputTokens",output)).intValue());
         }}
         int margin = Math.max(256, physical / 20);
