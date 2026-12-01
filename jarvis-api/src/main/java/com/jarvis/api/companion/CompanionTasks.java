@@ -633,6 +633,10 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
         }catch(Exception failure){LOG.warn("Coverage verification unavailable (taskId={} cause={}: {}); deterministic checks only",root.taskId(),failure.getClass().getSimpleName(),failure.getMessage());}
         var report=CoverageVerifier.report(verdict,outcomes);
         var admitted=new ArrayList<String>();
+        // An action the user ordered (add an event, send a reply) is not a set of facts: a failed action is reported
+        // as failed, never split into words and researched on the web (production 2026-12-01 19:12).
+        boolean action=Boolean.TRUE.equals(contract.get("actionRequest"))||children.stream().anyMatch(c->c.scope!=null&&!c.scope.replaySafe());
+        if(action&&!report.followUps().isEmpty()){report=new CoverageVerifier.Report(report.items(),List.of(),report.source());}
         if(!report.followUps().isEmpty())synchronized(this){
             if(TERMINAL.contains(parent.task.state()))return true;
             for(var followUp:report.followUps())try{
@@ -673,10 +677,15 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
     @Value("${jarvis.companion.results.ask-before-delivery:true}") private boolean askBeforeDelivery;
     public void askBeforeDelivery(boolean value){askBeforeDelivery=value;}
     /** Only read-only results are held: the outcome of an action the user ordered (e.g. a calendar event added) is reported at once. */
-    private boolean holdResults(List<Entry> children){return askBeforeDelivery&&children.stream().allMatch(c->c.scope==null||c.scope.replaySafe());}
+    private boolean holdResults(List<Entry> children){
+        if(!askBeforeDelivery||children.stream().noneMatch(c->"COMPLETED".equals(c.task.state())))return false; // nothing to show: explain the failure now
+        if(children.stream().anyMatch(c->c.scope!=null&&!c.scope.replaySafe()))return false;
+        var root=children.isEmpty()||children.getFirst().scope==null?null:children.getFirst().scope.rootTaskId();
+        return root==null||!Boolean.TRUE.equals(history.find(children.getFirst().owner,"deliverable-contract",root).map(d->readMap(d.body()).get("actionRequest")).orElse(false));
+    }
     private boolean offer(Entry parent,Root root,String synthesisId){
         String original=Objects.toString(parent.submission.request().message(),"");
-        boolean polish=original.matches("(?s).*[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ].*")||original.matches("(?is).*\\b(podaj|sprawdź|sprawdz|kurs|pogod\\w*|ostatnie|co|mamy|jaki|jaka|jakie|oraz|i)\\b.*");
+        boolean english=!original.matches("(?s).*[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ].*")&&original.matches("(?is).*\\b(the|and|please|what|show|my|for|is|are|with|check|get)\\b.*");boolean polish=!english;
         var items=new ArrayList<String>();boolean gaps=false;
         var coverage=history.find(parent.owner,"coverage-verification",root.taskId()).map(d->readMap(d.body()).get("report")).orElse(null);
         if(coverage instanceof Map<?,?> report&&report.get("items") instanceof List<?> list)for(Object entry:list)if(entry instanceof Map<?,?> item){items.add(Objects.toString(item.get("item"),""));if(!"COVERED".equals(item.get("status")))gaps=true;}

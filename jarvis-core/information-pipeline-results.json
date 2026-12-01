@@ -1,145 +1,145 @@
 [ {
-  "elapsedMs" : 191,
-  "engine" : "ollama",
-  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
-  "sourceMode" : "CONTROLLED_FIXTURES",
-  "contextPerSlot" : 8192,
-  "maximumEstimatedContextTokens" : 5456,
-  "modelCalls" : 5,
-  "query" : "Jaka pogoda w Warszawie?"
-}, {
-  "elapsedMs" : 132,
-  "engine" : "ollama",
-  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
-  "sourceMode" : "CONTROLLED_FIXTURES",
-  "contextPerSlot" : 8192,
-  "maximumEstimatedContextTokens" : 5920,
-  "modelCalls" : 5,
-  "query" : "Jaka będzie pogoda jutro?"
-}, {
-  "elapsedMs" : 186,
-  "engine" : "ollama",
-  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
-  "sourceMode" : "CONTROLLED_FIXTURES",
-  "contextPerSlot" : 8192,
-  "maximumEstimatedContextTokens" : 5454,
-  "modelCalls" : 5,
-  "query" : "Jaki jest kurs dolara?"
-}, {
-  "elapsedMs" : 142,
-  "engine" : "ollama",
-  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
-  "sourceMode" : "CONTROLLED_FIXTURES",
-  "contextPerSlot" : 8192,
-  "maximumEstimatedContextTokens" : 6188,
-  "modelCalls" : 5,
-  "query" : "Sprawdź 5 ostatnich maili."
-}, {
-  "elapsedMs" : 159,
-  "engine" : "ollama",
-  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
-  "sourceMode" : "CONTROLLED_FIXTURES",
-  "contextPerSlot" : 8192,
-  "maximumEstimatedContextTokens" : 6100,
-  "modelCalls" : 5,
-  "query" : "Sprawdź pogodę w Warszawie, kurs dolara i ostatnie maile, a następnie przygotuj jedną odpowiedź."
-}, {
-  "elapsedMs" : 208,
-  "engine" : "ollama",
-  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
-  "sourceMode" : "CONTROLLED_FIXTURES",
-  "contextPerSlot" : 8192,
-  "maximumEstimatedContextTokens" : 5463,
-  "modelCalls" : 5,
-  "query" : "Odczytaj bardzo dużą stronę internetową."
-}, {
-  "elapsedMs" : 144,
-  "engine" : "ollama",
-  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
-  "sourceMode" : "CONTROLLED_FIXTURES",
-  "contextPerSlot" : 8192,
-  "maximumEstimatedContextTokens" : 5573,
+  "query" : "Jaka pogoda w Warszawie?",
   "modelCalls" : 6,
-  "query" : "Wykonaj wieloetapowy research porównujący trzy źródła."
-}, {
-  "elapsedMs" : 1138,
+  "maximumEstimatedContextTokens" : 6776,
+  "contextPerSlot" : 8192,
+  "sourceMode" : "CONTROLLED_FIXTURES",
+  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
   "engine" : "ollama",
-  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
-  "sourceMode" : "CONTROLLED_FIXTURES",
-  "contextPerSlot" : 8192,
-  "maximumEstimatedContextTokens" : 6674,
-  "modelCalls" : 15,
-  "query" : "Kontynuuj długą rozmowę z wieloma wynikami narzędzi."
+  "elapsedMs" : 222
 }, {
-  "elapsedMs" : 174,
-  "engine" : "llamacpp",
-  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
-  "sourceMode" : "CONTROLLED_FIXTURES",
-  "contextPerSlot" : 8192,
-  "maximumEstimatedContextTokens" : 5458,
-  "modelCalls" : 5,
-  "query" : "Jaka pogoda w Warszawie?"
-}, {
-  "elapsedMs" : 152,
-  "engine" : "llamacpp",
-  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
-  "sourceMode" : "CONTROLLED_FIXTURES",
-  "contextPerSlot" : 8192,
-  "maximumEstimatedContextTokens" : 5919,
-  "modelCalls" : 5,
-  "query" : "Jaka będzie pogoda jutro?"
-}, {
-  "elapsedMs" : 190,
-  "engine" : "llamacpp",
-  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
-  "sourceMode" : "CONTROLLED_FIXTURES",
-  "contextPerSlot" : 8192,
-  "maximumEstimatedContextTokens" : 5455,
-  "modelCalls" : 5,
-  "query" : "Jaki jest kurs dolara?"
-}, {
-  "elapsedMs" : 173,
-  "engine" : "llamacpp",
-  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
-  "sourceMode" : "CONTROLLED_FIXTURES",
-  "contextPerSlot" : 8192,
-  "maximumEstimatedContextTokens" : 5458,
-  "modelCalls" : 5,
-  "query" : "Sprawdź 5 ostatnich maili."
-}, {
-  "elapsedMs" : 162,
-  "engine" : "llamacpp",
-  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
-  "sourceMode" : "CONTROLLED_FIXTURES",
-  "contextPerSlot" : 8192,
-  "maximumEstimatedContextTokens" : 5482,
-  "modelCalls" : 5,
-  "query" : "Sprawdź pogodę w Warszawie, kurs dolara i ostatnie maile, a następnie przygotuj jedną odpowiedź."
-}, {
-  "elapsedMs" : 173,
-  "engine" : "llamacpp",
-  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
-  "sourceMode" : "CONTROLLED_FIXTURES",
-  "contextPerSlot" : 8192,
-  "maximumEstimatedContextTokens" : 5462,
-  "modelCalls" : 5,
-  "query" : "Odczytaj bardzo dużą stronę internetową."
-}, {
-  "elapsedMs" : 143,
-  "engine" : "llamacpp",
-  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
-  "sourceMode" : "CONTROLLED_FIXTURES",
-  "contextPerSlot" : 8192,
-  "maximumEstimatedContextTokens" : 5468,
+  "query" : "Jaka będzie pogoda jutro?",
   "modelCalls" : 6,
-  "query" : "Wykonaj wieloetapowy research porównujący trzy źródła."
-}, {
-  "elapsedMs" : 1104,
-  "engine" : "llamacpp",
-  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
-  "sourceMode" : "CONTROLLED_FIXTURES",
+  "maximumEstimatedContextTokens" : 7238,
   "contextPerSlot" : 8192,
-  "maximumEstimatedContextTokens" : 6606,
-  "modelCalls" : 15,
-  "query" : "Kontynuuj długą rozmowę z wieloma wynikami narzędzi."
+  "sourceMode" : "CONTROLLED_FIXTURES",
+  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
+  "engine" : "ollama",
+  "elapsedMs" : 220
+}, {
+  "query" : "Jaki jest kurs dolara?",
+  "modelCalls" : 6,
+  "maximumEstimatedContextTokens" : 6775,
+  "contextPerSlot" : 8192,
+  "sourceMode" : "CONTROLLED_FIXTURES",
+  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
+  "engine" : "ollama",
+  "elapsedMs" : 260
+}, {
+  "query" : "Sprawdź 5 ostatnich maili.",
+  "modelCalls" : 6,
+  "maximumEstimatedContextTokens" : 6777,
+  "contextPerSlot" : 8192,
+  "sourceMode" : "CONTROLLED_FIXTURES",
+  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
+  "engine" : "ollama",
+  "elapsedMs" : 208
+}, {
+  "query" : "Sprawdź pogodę w Warszawie, kurs dolara i ostatnie maile, a następnie przygotuj jedną odpowiedź.",
+  "modelCalls" : 6,
+  "maximumEstimatedContextTokens" : 6801,
+  "contextPerSlot" : 8192,
+  "sourceMode" : "CONTROLLED_FIXTURES",
+  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
+  "engine" : "ollama",
+  "elapsedMs" : 213
+}, {
+  "query" : "Odczytaj bardzo dużą stronę internetową.",
+  "modelCalls" : 6,
+  "maximumEstimatedContextTokens" : 6782,
+  "contextPerSlot" : 8192,
+  "sourceMode" : "CONTROLLED_FIXTURES",
+  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
+  "engine" : "ollama",
+  "elapsedMs" : 242
+}, {
+  "query" : "Wykonaj wieloetapowy research porównujący trzy źródła.",
+  "modelCalls" : 7,
+  "maximumEstimatedContextTokens" : 6787,
+  "contextPerSlot" : 8192,
+  "sourceMode" : "CONTROLLED_FIXTURES",
+  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
+  "engine" : "ollama",
+  "elapsedMs" : 210
+}, {
+  "query" : "Kontynuuj długą rozmowę z wieloma wynikami narzędzi.",
+  "modelCalls" : 16,
+  "maximumEstimatedContextTokens" : 7505,
+  "contextPerSlot" : 8192,
+  "sourceMode" : "CONTROLLED_FIXTURES",
+  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
+  "engine" : "ollama",
+  "elapsedMs" : 1277
+}, {
+  "query" : "Jaka pogoda w Warszawie?",
+  "modelCalls" : 6,
+  "maximumEstimatedContextTokens" : 6777,
+  "contextPerSlot" : 8192,
+  "sourceMode" : "CONTROLLED_FIXTURES",
+  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
+  "engine" : "llamacpp",
+  "elapsedMs" : 173
+}, {
+  "query" : "Jaka będzie pogoda jutro?",
+  "modelCalls" : 6,
+  "maximumEstimatedContextTokens" : 7239,
+  "contextPerSlot" : 8192,
+  "sourceMode" : "CONTROLLED_FIXTURES",
+  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
+  "engine" : "llamacpp",
+  "elapsedMs" : 172
+}, {
+  "query" : "Jaki jest kurs dolara?",
+  "modelCalls" : 6,
+  "maximumEstimatedContextTokens" : 6775,
+  "contextPerSlot" : 8192,
+  "sourceMode" : "CONTROLLED_FIXTURES",
+  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
+  "engine" : "llamacpp",
+  "elapsedMs" : 216
+}, {
+  "query" : "Sprawdź 5 ostatnich maili.",
+  "modelCalls" : 6,
+  "maximumEstimatedContextTokens" : 6776,
+  "contextPerSlot" : 8192,
+  "sourceMode" : "CONTROLLED_FIXTURES",
+  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
+  "engine" : "llamacpp",
+  "elapsedMs" : 235
+}, {
+  "query" : "Sprawdź pogodę w Warszawie, kurs dolara i ostatnie maile, a następnie przygotuj jedną odpowiedź.",
+  "modelCalls" : 6,
+  "maximumEstimatedContextTokens" : 6800,
+  "contextPerSlot" : 8192,
+  "sourceMode" : "CONTROLLED_FIXTURES",
+  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
+  "engine" : "llamacpp",
+  "elapsedMs" : 212
+}, {
+  "query" : "Odczytaj bardzo dużą stronę internetową.",
+  "modelCalls" : 6,
+  "maximumEstimatedContextTokens" : 6783,
+  "contextPerSlot" : 8192,
+  "sourceMode" : "CONTROLLED_FIXTURES",
+  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
+  "engine" : "llamacpp",
+  "elapsedMs" : 178
+}, {
+  "query" : "Wykonaj wieloetapowy research porównujący trzy źródła.",
+  "modelCalls" : 7,
+  "maximumEstimatedContextTokens" : 6787,
+  "contextPerSlot" : 8192,
+  "sourceMode" : "CONTROLLED_FIXTURES",
+  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
+  "engine" : "llamacpp",
+  "elapsedMs" : 218
+}, {
+  "query" : "Kontynuuj długą rozmowę z wieloma wynikami narzędzi.",
+  "modelCalls" : 16,
+  "maximumEstimatedContextTokens" : 7504,
+  "contextPerSlot" : 8192,
+  "sourceMode" : "CONTROLLED_FIXTURES",
+  "modelMode" : "SCRIPTED_NOT_REAL_MODEL_QUALITY",
+  "engine" : "llamacpp",
+  "elapsedMs" : 1101
 } ]

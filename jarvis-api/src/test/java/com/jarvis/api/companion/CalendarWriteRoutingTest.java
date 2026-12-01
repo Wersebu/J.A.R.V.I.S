@@ -79,4 +79,40 @@ class CalendarWriteRoutingTest {
         var state = engine().conversationState("owner", "c");
         assertTrue(String.valueOf(state.get("capabilities")).contains("writeOperations=[CREATE]"), String.valueOf(state.get("capabilities")));
     }
+
+    /** Production 2026-12-01 19:12: TOOLS with empty operations gave the worker read operations only. */
+    @Test
+    void writeRequestWithoutWriteOperationIsReconsideredAndTheCatalogNamesItExactly() throws Exception {
+        var engine = engine();
+        var sent = new ArrayList<List<ModelMessage>>();
+        var calls = new AtomicInteger();
+        var empty = Map.<String, Object>of("action", "TOOLS", "currentIntent", "Create a calendar event for obiad u babci patrycji on 26 grudnia", "answer", "", "relation", "NEW",
+                "families", List.of("calendar"), "operations", List.of(), "deliverables", List.of());
+        var create = new java.util.HashMap<>(empty);
+        create.put("operations", List.of("calendar__create"));
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenAnswer(i -> {
+            sent.add(List.copyOf(i.getArgument(1)));
+            return decision(calls.incrementAndGet() == 1 ? empty : create);
+        });
+        when(tasks.submitOrchestration(anyString(), anyString(), anyString(), anyString(), anyList(), anySet(), anyBoolean()))
+                .thenReturn(new CompanionTasks.Task("root", "CONVERSATION", "RUNNING", 50, null, java.time.Instant.now(), java.time.Instant.now(), null, null));
+        engine.orchestrate("owner", "c", "19-12", AutonomousOrchestration.Context.current("zapisz obiad u babci patrycji na 26 grudnia"), brain);
+
+        String first = String.join("\n", sent.get(0).stream().map(ModelMessage::content).toList());
+        assertTrue(first.contains("calendar__create (write; user approves)"), "the catalog names the exact write operation");
+        String repair = String.join("\n", sent.get(1).stream().map(ModelMessage::content).toList());
+        assertTrue(repair.contains("contains no write operation") && repair.contains("calendar__create"), repair);
+        @SuppressWarnings("unchecked") var agents = (org.mockito.ArgumentCaptor<List<AutonomousOrchestration.Agent>>) (Object) org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(tasks).submitOrchestration(anyString(), anyString(), anyString(), anyString(), agents.capture(), anySet(), anyBoolean());
+        assertTrue(agents.getValue().getFirst().tools().contains("calendar__create"));
+        verify(tasks).recordRootContract(eq("owner"), eq("root"), argThat(contract -> Boolean.TRUE.equals(contract.get("actionRequest"))));
+    }
+
+    @Test
+    void readRequestIsNotTreatedAsWrite() {
+        assertFalse(SemanticOrchestrator.WRITE_REQUEST.matcher("co mamy zaplanowane na grudzień").find());
+        assertFalse(SemanticOrchestrator.WRITE_REQUEST.matcher("podaj pogode na jutro w warszawie").find());
+        assertTrue(SemanticOrchestrator.WRITE_REQUEST.matcher("zapisz obiad u babci patrycji na 26 grudnia").find());
+        assertTrue(SemanticOrchestrator.WRITE_REQUEST.matcher("Dodaj spotkanie jutro o 10").find());
+    }
 }
