@@ -99,7 +99,7 @@ class CalendarWriteRoutingTest {
         engine.orchestrate("owner", "c", "19-12", AutonomousOrchestration.Context.current("zapisz obiad u babci patrycji na 26 grudnia"), brain);
 
         String first = String.join("\n", sent.get(0).stream().map(ModelMessage::content).toList());
-        assertTrue(first.contains("create*") && first.contains("exact operation name = family__operation"), "the catalog marks write operations compactly");
+        assertTrue(first.contains("  - calendar__create*: Add an event") && first.contains("  - calendar__events: Events in a range") && first.contains("calendar__connect [setup]"), "the router sees every operation with what it does");
         String repair = String.join("\n", sent.get(1).stream().map(ModelMessage::content).toList());
         assertTrue(repair.contains("contains no write operation") && repair.contains("calendar__create"), repair);
         @SuppressWarnings("unchecked") var agents = (org.mockito.ArgumentCaptor<List<AutonomousOrchestration.Agent>>) (Object) org.mockito.ArgumentCaptor.forClass(List.class);
@@ -115,6 +115,7 @@ class CalendarWriteRoutingTest {
         assertTrue(SemanticOrchestrator.WRITE_REQUEST.matcher("zapisz obiad u babci patrycji na 26 grudnia").find());
         assertTrue(SemanticOrchestrator.WRITE_REQUEST.matcher("Dodaj spotkanie jutro o 10").find());
         assertTrue(SemanticOrchestrator.WRITE_REQUEST.matcher("a możesz ustawić to jako familijne?").find());
+        assertTrue(SemanticOrchestrator.WRITE_REQUEST.matcher("okey a dasz rade przełączyć ten obiad u babci z cz.damax na familiny kalendarz?").find());
     }
 
     /** Production 2026-12-01 19:23: REFRESH_REQUIRED made the router answer DIRECT "refresh the connection first". */
@@ -136,6 +137,7 @@ class CalendarWriteRoutingTest {
         assertEquals("DELEGATE", engine.orchestrate("owner", "c", "19-23", AutonomousOrchestration.Context.current("zapisz obiad u babci patrycji na 26 grudnia"), brain).action());
         String repair = String.join("\n", sent.get(1).stream().map(ModelMessage::content).toList());
         assertTrue(repair.contains("Do not answer DIRECT") && repair.contains("calendar__create") && repair.contains("consent automatically"), repair);
+        assertTrue(repair.contains("calendar__create: Add an event"), "write operations are described, not just named");
     }
 
     @Test
@@ -206,5 +208,31 @@ class CalendarWriteRoutingTest {
         verify(tasks).submitOrchestration(anyString(), anyString(), anyString(), anyString(), agents.capture(), anySet(), anyBoolean());
         var tools = agents.getValue().getFirst().tools();
         assertTrue(tools.contains("calendar__events") && !tools.contains("calendar__create"), tools.toString());
+    }
+
+    /** User proposal 2026-12-01 21:25: the router can look up what a family does before refusing ("przełączyć … na familijny kalendarz"). */
+    @Test
+    void routerLooksUpCapabilitiesBeforeDecidingAndItCostsNoAttempt() throws Exception {
+        var engine = engine();
+        var sent = new ArrayList<List<ModelMessage>>();
+        var offered = new ArrayList<List<NativeToolDefinition>>();
+        var create = Map.<String, Object>of("action", "TOOLS", "currentIntent", "Move the lunch event to the family calendar", "answer", "", "relation", "NEW",
+                "families", List.of("calendar"), "operations", List.of("calendar__create"), "deliverables", List.of());
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenAnswer(i -> {
+            sent.add(List.copyOf(i.getArgument(1)));
+            offered.add(List.copyOf(i.getArgument(2)));
+            if (sent.size() == 1) return new ModelResponse("", "", List.of(new ModelToolCall("d1", SemanticOrchestrator.DESCRIBE, Map.of("family", "calendar"))), "tool_calls", new ModelUsage(1, 1, 2));
+            return decision(create);
+        });
+        when(tasks.submitOrchestration(anyString(), anyString(), anyString(), anyString(), anyList(), anySet(), anyBoolean()))
+                .thenReturn(new CompanionTasks.Task("root", "CONVERSATION", "RUNNING", 50, null, java.time.Instant.now(), java.time.Instant.now(), null, null));
+        assertEquals("DELEGATE", engine.orchestrate("owner", "c", "21-25", AutonomousOrchestration.Context.current("dasz rade przełączyć ten obiad na familijny kalendarz?"), brain).action());
+
+        assertTrue(offered.getFirst().stream().anyMatch(d -> d.name().equals(SemanticOrchestrator.DESCRIBE)), "the lookup tool is offered while routing");
+        String first = String.join("\n", sent.getFirst().stream().map(ModelMessage::content).toList());
+        assertTrue(first.contains("call capabilities__describe"), "the router is told to look before refusing");
+        String lookup = sent.get(1).getLast().content();
+        assertTrue(lookup.contains("calendar__create (changes data; the user approves it): Add an event") && lookup.contains("calendar__connect (account setup)"), lookup);
+        assertEquals(2, sent.size(), "a lookup is not a failed attempt");
     }
 }

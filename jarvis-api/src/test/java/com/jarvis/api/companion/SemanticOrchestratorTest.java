@@ -122,7 +122,9 @@ class SemanticOrchestratorTest {
     @Test void completeRoutingIsChosenBeforeAnyExecutableTool(){
         var engine=engine();when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(response("{\"action\":\"TOOLS\",\"answer\":\"\",\"families\":[\"fx\"]}"));
         var outcome=engine.orchestrate("owner","conversation","native","Sprawdź kurs USD",brain);assertEquals("DELEGATE",outcome.action());assertNull(outcome.firstResponse());assertEquals("root",outcome.rootTaskId());
-        var offered=org.mockito.ArgumentCaptor.forClass(List.class);verify(provider).toolChat(any(),anyList(),offered.capture(),any());assertEquals(1,offered.getValue().size());assertEquals("orchestration__decide",((NativeToolDefinition)offered.getValue().getFirst()).name());
+        var offered=org.mockito.ArgumentCaptor.forClass(List.class);verify(provider).toolChat(any(),anyList(),offered.capture(),any());
+        // Only the decision and the read-only capability lookup are offered; no executable tool before routing.
+        assertEquals(Set.of("orchestration__decide",SemanticOrchestrator.DESCRIBE),((List<?>)offered.getValue()).stream().map(d->((NativeToolDefinition)d).name()).collect(java.util.stream.Collectors.toSet()));
         var messages=org.mockito.ArgumentCaptor.forClass(List.class);verify(provider).toolChat(any(),messages.capture(),anyList(),any());
         String contract=((ModelMessage)messages.getValue().getFirst()).content();
         assertTrue(contract.contains("ACTIVE_RESPONSE_CONTRACT: routing-native"));
