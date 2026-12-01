@@ -96,4 +96,16 @@ class ConversationDuringDelegationTest {
         var result = stage(provider).execute(routedDirect("x"));
         assertThat(result.response()).contains("Nic nie zostało zapisane");
     }
+
+    /** Production 2026-12-01 21:07: with results held, the conversation answered "no events on 26 Dec" from nothing. */
+    @Test
+    void conversationOnlyNeverStatesPrivateDataAndKnowsResultsAreHeld() {
+        var seen = new ArrayList<List<ModelMessage>>();
+        var provider = mock(AIProvider.class);
+        when(provider.provider()).thenReturn("fake");
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenAnswer(i -> { seen.add(List.copyOf(i.getArgument(1))); return new ModelResponse("Wyniki czekają — napisz „tak”, a je pokażę.", "", List.of(), "stop", new ModelUsage(1, 1, 2)); });
+        stage(provider).execute(routedDirect("x").withMetadata("pendingResultsHeld", true));
+        String prompt = String.join("\n", seen.getFirst().stream().map(ModelMessage::content).toList());
+        assertThat(prompt).contains("never state what their calendar, mail, tasks or files contain").contains("prepared and waiting");
+    }
 }

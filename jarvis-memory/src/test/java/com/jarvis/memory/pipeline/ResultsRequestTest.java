@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ResultsRequestTest {
     @Test
     void shortAcceptanceCountsOnlyAsReplyToTheOffer() {
-        for (String yes : new String[]{"tak", "Tak!", "tak, pokaż", "Tak poproszę", "pokaż", "ok", "jasne, dawaj", "yes please", "show me"}) {
+        for (String yes : new String[]{"tak", "Tak!", "tak, pokaż", "Tak poproszę", "pokaż", "ok", "jasne, dawaj", "yes please", "show me", "yup", "no pewnie", "spoko", "dobra dawaj", "ta"}) {
             assertTrue(ResultsRequest.matches(yes, true), yes);
             assertFalse(ResultsRequest.matches(yes, false), yes);
         }
@@ -24,7 +24,7 @@ class ResultsRequestTest {
 
     @Test
     void newQuestionsAndRefusalsAreNeverSwallowed() {
-        for (String other : new String[]{"nie", "później", "podaj pogodę na jutro", "ile wynosi 5*5/5", "tak, a jaka jest pogoda w Krakowie?", "pokaż mi kalendarz na styczeń"}) {
+        for (String other : new String[]{"nie", "później", "podaj pogodę na jutro", "ile wynosi 5*5/5", "tak, a jaka jest pogoda w Krakowie?", "pokaż mi kalendarz na styczeń", "nie teraz", "co mamy jutro", "zapisz obiad", "nope"}) {
             assertFalse(ResultsRequest.matches(other, true), other);
         }
     }

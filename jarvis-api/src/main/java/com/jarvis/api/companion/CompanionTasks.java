@@ -692,7 +692,8 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
         var coverage=history.find(parent.owner,"coverage-verification",root.taskId()).map(d->readMap(d.body()).get("report")).orElse(null);
         if(coverage instanceof Map<?,?> report&&report.get("items") instanceof List<?> list)for(Object entry:list)if(entry instanceof Map<?,?> item){items.add(Objects.toString(item.get("item"),""));if(!"COVERED".equals(item.get("status")))gaps=true;}
         if(items.isEmpty())synchronized(this){tasks.values().stream().filter(c->c.scope!=null&&c.scope.rootTaskId().equals(root.taskId())&&!history.find(c.owner,"coverage-followup",c.task.taskId()).isPresent()).forEach(c->items.add(taskName(c)));}
-        String list=String.join(", ",items.stream().filter(i->!i.isBlank()).limit(8).toList());
+        // Only readable item names ("26?" from a verifier split is noise, production 2026-12-01 21:06).
+        String list=String.join(", ",items.stream().filter(i->i.codePoints().filter(Character::isLetter).count()>=3).limit(8).toList());
         String text=polish
             ?"Wyniki są gotowe"+(list.isEmpty()?"":" ("+list+")")+"."+(gaps?" Części nie udało się w pełni ustalić — wyjaśnię to w odpowiedzi.":"")+" Pokazać je teraz?"
             :"Your results are ready"+(list.isEmpty()?"":" ("+list+")")+"."+(gaps?" Some parts could not be fully established; I'll explain in the answer.":"")+" Shall I show them now?";

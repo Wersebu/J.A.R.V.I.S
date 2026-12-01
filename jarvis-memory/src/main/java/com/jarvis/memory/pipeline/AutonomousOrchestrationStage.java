@@ -22,7 +22,9 @@ public class AutonomousOrchestrationStage implements PipelineStage {
         // Held results (ask-before-delivery) are released when the user accepts the offer or asks for them.
         try{
             String owner=CurrentUserContext.requiredUserId();
-            if(orchestrator.hasPendingResults(owner,context.conversationId())&&ResultsRequest.matches(context.request().message(),lastAssistantIsOffer(context))){
+            boolean held=orchestrator.hasPendingResults(owner,context.conversationId());
+            if(held)context=context.withMetadata("pendingResultsHeld",true);
+            if(held&&ResultsRequest.matches(context.request().message(),lastAssistantIsOffer(context))){
                 String results=orchestrator.claimPendingResults(owner,context.conversationId(),context.requestId());
                 if(results!=null&&!results.isBlank())return context.withMetadata("semanticOrchestration",true).withMetadata("orchestrationAction","RESULTS")
                     .withMetadata("semanticConversationOnly",true).withMetadata("pendingResultsAnswer",results).withMetadata("toolCallingHandled",true);

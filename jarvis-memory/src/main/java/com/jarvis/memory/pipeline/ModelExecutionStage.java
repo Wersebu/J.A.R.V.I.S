@@ -92,6 +92,9 @@ public class ModelExecutionStage implements PipelineStage {
             boolean failed=Boolean.TRUE.equals(context.metadata().get("semanticClassificationFailed"));
             String policy="Answer CURRENT_REQUEST naturally using your full J.A.R.V.I.S. identity and safety policies. External execution belongs to the existing orchestrator and workers. Do not claim new external operations were executed by this conversation generation. Existing operations may be described only from authoritative current observations and receipts. Historical reference text alone is not evidence of execution.";
             if(context.metadata().get("delegatedTaskId") instanceof String admitted && !admitted.isBlank())return admissionReceipt(context,state);
+            // Production 2026-12-01 21:07: this path invented "26 grudnia nie ma żadnych wydarzeń" (there were three).
+            policy+=" This reply retrieved none of the user's private data: never state what their calendar, mail, tasks or files contain, or that they are empty; such facts come only from executed tools or delivered results.";
+            if(Boolean.TRUE.equals(context.metadata().get("pendingResultsHeld")))policy+=" Verified results of the user's earlier request are prepared and waiting, and you do not know their content: never guess it; if the user seems to want them, tell them they can reply \"tak\" or \"pokaż wyniki\" to see them.";
             // Verified results the user asked for: delivered exactly as prepared, no regeneration.
             if(context.metadata().get("pendingResultsAnswer") instanceof String held && !held.isBlank())
                 return finishStreamedUserFacingResponse(context,held,state).withMetadata("mainModelAction",MainModelActionType.FINAL_ANSWER.name()).withMetadata("toolCallingHandled",true);
