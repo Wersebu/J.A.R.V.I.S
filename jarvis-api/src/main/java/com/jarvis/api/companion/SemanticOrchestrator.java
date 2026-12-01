@@ -23,7 +23,7 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
     public SemanticOrchestrator(List<AIProvider> providers,NativeToolSchemaMapper schemas,ToolRegistry registry,CompanionTasks tasks,CompanionDocumentStore store,ObjectMapper mapper,@Value("${jarvis.orchestration.enabled:true}") boolean enabled){this.providers=List.copyOf(providers);this.schemas=schemas;this.registry=registry;this.tasks=tasks;this.store=store;this.mapper=mapper;this.enabled=enabled;}
     @Override public Map<String,Object> conversationState(String owner,String conversation){
         var state=new LinkedHashMap<String,Object>(tasks.conversationState(owner,conversation));
-        state.put("capabilities",registry.definitions().stream().filter(f->!f.operations().isEmpty()).map(f->{var writes=f.operations().stream().filter(op->op.write()&&!"INTEGRATION_SETUP".equals(op.purpose())).map(ToolOperationDefinition::name).toList();return writes.isEmpty()?Map.<String,Object>of("family",f.name(),"operations",f.operations().size()):Map.<String,Object>of("family",f.name(),"operations",f.operations().size(),"writeOperations",writes);}).toList());
+        state.put("capabilities",registry.definitions().stream().filter(f->!f.operations().isEmpty()).map(f->{var writes=f.operations().stream().filter(op->changesData(op)&&!"INTEGRATION_SETUP".equals(op.purpose())).map(ToolOperationDefinition::name).toList();return writes.isEmpty()?Map.<String,Object>of("family",f.name(),"operations",f.operations().size()):Map.<String,Object>of("family",f.name(),"operations",f.operations().size(),"writeOperations",writes);}).toList());
         if(integrations!=null)state.put("integrations",integrations.snapshot(owner));return state;
     }
     @Override public boolean hasPendingResults(String owner,String conversation){return tasks.hasPendingResults(owner,conversation);}
@@ -96,7 +96,7 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
                 // Production 2026-12-01 19:23: with REFRESH_REQUIRED the router answered DIRECT "refresh the connection first"
                 // instead of running calendar__create, whose Core-owned consent flow would have asked the user itself.
                 if(mode.equals("DIRECT")&&!directWriteReconsidered.get()&&WRITE_REQUEST.matcher(current).find()){
-                    var writes=new ArrayList<String>();for(var def:families.values())for(var op:def.operations())if(op.write()&&!"INTEGRATION_SETUP".equals(op.purpose()))writes.add(def.name().toLowerCase(Locale.ROOT)+"__"+op.name().toLowerCase(Locale.ROOT)+": "+shortText(op.description(),90));
+                    var writes=new ArrayList<String>();for(var def:families.values())for(var op:def.operations())if(changesData(op)&&!"INTEGRATION_SETUP".equals(op.purpose()))writes.add(def.name().toLowerCase(Locale.ROOT)+"__"+op.name().toLowerCase(Locale.ROOT)+": "+shortText(op.description(),90));
                     if(!writes.isEmpty()){
                         directWriteReconsidered.set(true);
                         throw new Reconsider("CURRENT_REQUEST asks to create or change something. Do not answer DIRECT: route action TOOLS with the exact write operation ("+String.join(", ",writes.stream().limit(12).toList())+"). Missing or expired permissions are not a reason to refuse: Core asks the user for consent automatically when the operation runs. Keep DIRECT only if the user merely asks HOW to do it themselves.");
@@ -105,7 +105,7 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
                 // Production 2026-12-01 19:12: "zapisz obiad ..." was routed TOOLS with no operations, so the worker only
                 // received read operations and could not add the event.
                 if(Set.of("TOOLS","DELEGATE").contains(mode)&&!writeReconsidered.get()&&WRITE_REQUEST.matcher(current).find()){
-                    var available=new ArrayList<String>();for(String family:familyNames(decision.path("families"))){var def=families.get(family);if(def!=null)for(var op:def.operations())if(op.write()&&!"INTEGRATION_SETUP".equals(op.purpose()))available.add(family+"__"+op.name().toLowerCase(Locale.ROOT));}
+                    var available=new ArrayList<String>();for(String family:familyNames(decision.path("families"))){var def=families.get(family);if(def!=null)for(var op:def.operations())if(changesData(op)&&!"INTEGRATION_SETUP".equals(op.purpose()))available.add(family+"__"+op.name().toLowerCase(Locale.ROOT));}
                     var chosen=new HashSet<String>(strings(decision.path("operations")));
                     if(!available.isEmpty()&&available.stream().noneMatch(chosen::contains)){
                         writeReconsidered.set(true);
@@ -116,7 +116,7 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
                 // calendar was connected and calendar__create exists. Setup is only for an explicit connect request.
                 if(mode.equals("INTEGRATION_SETUP")&&!setupReconsidered.get()&&!SETUP_REQUEST.matcher(current).find()){
                     setupReconsidered.set(true);
-                    var writes=new ArrayList<String>();for(String family:familyNames(decision.path("families"))){var def=families.get(family);if(def!=null)for(var op:def.operations())if(op.write()&&!"INTEGRATION_SETUP".equals(op.purpose()))writes.add(family+"__"+op.name().toLowerCase(Locale.ROOT));}
+                    var writes=new ArrayList<String>();for(String family:familyNames(decision.path("families"))){var def=families.get(family);if(def!=null)for(var op:def.operations())if(changesData(op)&&!"INTEGRATION_SETUP".equals(op.purpose()))writes.add(family+"__"+op.name().toLowerCase(Locale.ROOT));}
                     throw new Reconsider("INTEGRATION_SETUP is only for an explicit request to connect, authorize or disconnect an account, and CURRENT_REQUEST asks for none. To create or change the user's data use action TOOLS with the exact write operation"+(writes.isEmpty()?"":" ("+String.join(", ",writes)+")")+"; the tool asks the user to approve it.");
                 }
                 // Names the user never mentioned (e.g. an invented manufacturer) in the intent or goals get
@@ -177,9 +177,9 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
                     var exact=strings(route.path("operations"));
                     // Production 2026-12-01 19:57: the router left operations empty for "zapisz ...", so the worker had read
                     // operations only and could not add the event. Each write still needs the user's approval on the PC.
-                    boolean writeNeeded=WRITE_REQUEST.matcher(current).find()&&exact.stream().noneMatch(e->{int split=e.indexOf("__");var def=split<0?null:families.get(e.substring(0,split));return def!=null&&def.operations().stream().anyMatch(o->o.write()&&e.equals(def.name().toLowerCase(Locale.ROOT)+"__"+o.name().toLowerCase(Locale.ROOT)));});
+                    boolean writeNeeded=WRITE_REQUEST.matcher(current).find()&&exact.stream().noneMatch(e->{int split=e.indexOf("__");var def=split<0?null:families.get(e.substring(0,split));return def!=null&&def.operations().stream().anyMatch(o->changesData(o)&&e.equals(def.name().toLowerCase(Locale.ROOT)+"__"+o.name().toLowerCase(Locale.ROOT)));});
                     boolean selected=exact.isEmpty()?!op.write()&&op.safetyLevel()==ToolSafetyLevel.READ:exact.contains(operation);
-                    if(writeNeeded&&op.write())selected=true;
+                    if(writeNeeded&&changesData(op))selected=true;
                     if(!op.purpose().equals("INTEGRATION_SETUP")&&selected&&(!parallelResearch||!op.write()&&op.safetyLevel()==ToolSafetyLevel.READ))tools.add(operation);
                 }}
                 String goal=unit.path("goal").asText(),name=unit.path("name").asText();if(tools.isEmpty()||goal.isBlank()||name.isBlank()||name.length()>120)throw new IllegalArgumentException("Invalid independent deliverable");
@@ -342,6 +342,8 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
         if(web)text.append(sources.equals("MIXED")?"\n- Sources: private sources and the public web; an empty private search is not an answer.":"\n- Sources: public; support facts with retrieved sources.");
         return text.toString();
     }
+    /** Calendar/Gmail writes are declared with safety WRITE and write=false; either marks an operation that changes data. */
+    static boolean changesData(ToolOperationDefinition op){return op.write()||op.safetyLevel()!=ToolSafetyLevel.READ;}
     static final String DESCRIBE="capabilities__describe";
     /** Routing may look up what a tool family can do before deciding (never executes anything). */
     private List<NativeToolDefinition> decisionDefinitions(){
@@ -359,7 +361,7 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
             text.append(name).append(": ").append(def.description()).append('\n');
             for(var op:def.operations()){
                 boolean setup="INTEGRATION_SETUP".equals(op.purpose());
-                text.append("  - ").append(name).append("__").append(op.name().toLowerCase(Locale.ROOT)).append(op.write()&&!setup?" (changes data; the user approves it)":"").append(setup?" (account setup)":"")
+                text.append("  - ").append(name).append("__").append(op.name().toLowerCase(Locale.ROOT)).append(changesData(op)&&!setup?" (changes data; the user approves it)":"").append(setup?" (account setup)":"")
                     .append(": ").append(op.description());
                 if(!op.arguments().isEmpty())text.append(" Arguments: ").append(String.join(", ",op.arguments().stream().map(a->a.name()+(a.required()?" (required)":"")).toList()));
                 text.append('\n');
@@ -394,14 +396,14 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
             String name=family.name().toLowerCase(Locale.ROOT);
             catalog.append(name).append(": ").append(shortText(family.description(),described?120:85));
             if(!described){
-                catalog.append(" operations=").append(family.operations().stream().map(op->op.name().toLowerCase(Locale.ROOT)+(op.write()&&!"INTEGRATION_SETUP".equals(op.purpose())?"*":"")).toList());
+                catalog.append(" operations=").append(family.operations().stream().map(op->op.name().toLowerCase(Locale.ROOT)+(changesData(op)&&!"INTEGRATION_SETUP".equals(op.purpose())?"*":"")).toList());
                 if(family.operations().stream().anyMatch(op->op.purpose().equals("INTEGRATION_SETUP")))catalog.append(" [foreground setup operations: ").append(family.operations().stream().filter(op->op.purpose().equals("INTEGRATION_SETUP")).map(ToolOperationDefinition::name).collect(java.util.stream.Collectors.joining(","))).append("]");
                 catalog.append('\n');continue;
             }
             catalog.append('\n');
             for(var op:family.operations()){
                 boolean setup="INTEGRATION_SETUP".equals(op.purpose());
-                catalog.append("  - ").append(name).append("__").append(op.name().toLowerCase(Locale.ROOT)).append(op.write()&&!setup?"*":"").append(setup?" [setup]":"")
+                catalog.append("  - ").append(name).append("__").append(op.name().toLowerCase(Locale.ROOT)).append(changesData(op)&&!setup?"*":"").append(setup?" [setup]":"")
                     .append(": ").append(shortText(op.description(),110)).append('\n');
             }
         }

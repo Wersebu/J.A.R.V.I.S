@@ -138,11 +138,13 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
                         arg("location", "Place"), arg("description", "Notes"),
                         intArg("reminderMinutes", "Pop-up reminder this many minutes before (default: the calendar's default)"),
                         arg("calendar", "Calendar name; empty = the primary calendar")),
-                op("MOVE", "Change an event from the last EVENTS list (index): new time, title/place and/or move it to another "
-                        + "calendar (e.g. a shared family calendar). The user must approve it on their PC.", ToolSafetyLevel.WRITE, false,
+                op("MOVE", "Edit an event from the last EVENTS list (index): new time, title, place or description, and/or move it "
+                        + "to another calendar (e.g. a shared family calendar). The user must approve it on their PC.", ToolSafetyLevel.WRITE, false,
                         intArg("index", "Event number from the last EVENTS list"), arg("start", "New start (keeps the length unless end is given)"),
-                        arg("end", "New end"), arg("title", "New title"), arg("location", "New place"),
+                        arg("end", "New end"), arg("title", "New title"), arg("location", "New place"), arg("description", "New description"),
                         arg("calendar", "Destination calendar name to move the event to (see CALENDARS); empty = keep its calendar")),
+                op("DELETE", "Delete an event from the last EVENTS list (index), e.g. a duplicate. The user must approve it on their PC.",
+                        ToolSafetyLevel.WRITE, false, intArg("index", "Event number from the last EVENTS list")),
                 op("TASKS", "Open Google Tasks (to-dos), dated first then undated, with taskIndex numbers for COMPLETE_TASK. With a "
                         + "range: only tasks due in it plus overdue ones.", ToolSafetyLevel.READ, false,
                         day, from, to, days, arg("list", "Task list name; empty = all lists")),
@@ -182,11 +184,12 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
                 case "FREE" -> free(user, args);
                 case "CREATE" -> create(user, args);
                 case "MOVE" -> move(user, listKey, args);
+                case "DELETE" -> delete(user, listKey, args);
                 case "TASKS" -> tasks(user, listKey, args);
                 case "ADD_TASK" -> addTask(user, args);
                 case "COMPLETE_TASK" -> completeTask(user, listKey, args);
                 case "EXPORT_SCHEDULE" -> exportSchedule(user, request.conversationId(), args);
-                default -> throw new GoogleException("Unknown calendar operation " + operation + ". Deleting events is not available.");
+                default -> throw new GoogleException("Unknown calendar operation " + operation + ".");
             };
             if (Boolean.TRUE.equals(data.get("declined"))) {
                 return new ToolResult(false, TOOL_NAME, operation, request.requestId(), request.conversationId(), false, List.of(),
@@ -464,6 +467,26 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
         return result;
     }
 
+    /** Production 2026-12-01 22:10: duplicates could not be removed because deleting was not available. */
+    private Map<String, Object> delete(String user, String listKey, Map<String, Object> args) {
+        List<Listed> last = lastLists.get(listKey);
+        if (last == null || last.isEmpty()) throw new GoogleException("No event list in this conversation yet: call EVENTS first, then DELETE with its index.");
+        Listed listed = last.get(number(args, "index", 1, 1, last.size()) - 1);
+        CalendarClient.CalendarInfo calendar = client.calendars(user).stream().filter(c -> c.id().equals(listed.calendarId())).findFirst()
+                .orElseThrow(() -> new GoogleException("That calendar is no longer available."));
+        if (!calendar.writable()) throw new GoogleException("The calendar " + calendar.name() + " is read-only; this event cannot be deleted.");
+        CalendarClient.CalendarEvent current = client.get(user, calendar, listed.eventId());
+        String detail = "Wydarzenie: " + current.title() + "\nKiedy: " + when(current.start(), current.end(), current.allDay()) + "\nKalendarz: " + calendar.name();
+        if (!device.approve("Jarvis chce usunąć wydarzenie z kalendarza", detail)) {
+            return Map.of("declined", true);
+        }
+        client.delete(user, calendar, current.id());
+        Map<String, Object> result = new LinkedHashMap<>(describe(current));
+        result.put("deleted", true);
+        result.put("changed", true);
+        return result;
+    }
+
     private Map<String, Object> move(String user, String listKey, Map<String, Object> args) {
         List<Listed> last = lastLists.get(listKey);
         if (last == null || last.isEmpty()) throw new GoogleException("No event list in this conversation yet: call EVENTS first, then MOVE with its index.");
@@ -479,12 +502,14 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
         checkSpan(start, end);
         String title = text(args, "title").isBlank() ? current.title() : text(args, "title");
         String location = text(args, "location").isBlank() ? current.location() : text(args, "location");
+        String description = text(args, "description").isBlank() ? current.description() : text(args, "description");
+        if (description.length() > 4000) description = description.substring(0, 4000);
         CalendarClient.CalendarInfo target = text(args, "calendar").isBlank() ? calendar : client.chooseCalendars(user, text(args, "calendar"), true).getFirst();
         if (!target.writable()) throw new GoogleException("The calendar " + target.name() + " is read-only; the event cannot be moved there.");
         boolean calendarChange = !target.id().equals(calendar.id());
-        boolean detailsChange = !(start.equals(current.start()) && end.equals(current.end()) && title.equals(current.title()) && location.equals(current.location()));
+        boolean detailsChange = !(start.equals(current.start()) && end.equals(current.end()) && title.equals(current.title()) && location.equals(current.location()) && description.equals(current.description()));
         if (!detailsChange && !calendarChange) {
-            throw new GoogleException("Nothing to change: give a new start, end, title, location or calendar.");
+            throw new GoogleException("Nothing to change: give a new start, end, title, location, description or calendar.");
         }
         List<String> conflicts = conflicts(user, start, end, current.id());
         StringBuilder detail = new StringBuilder("Wydarzenie: ").append(current.title())
@@ -492,6 +517,7 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
                 .append("\nBędzie: ").append(when(start, end, allDay));
         if (!title.equals(current.title())) detail.append("\nNowy tytuł: ").append(title);
         if (!location.equals(current.location())) detail.append("\nNowe miejsce: ").append(location);
+        if (!description.equals(current.description())) detail.append("\nNowy opis: ").append(description);
         detail.append("\nKalendarz: ").append(calendar.name());
         if (calendarChange) detail.append(" → ").append(target.name());
         if (!conflicts.isEmpty()) detail.append("\nUwaga, koliduje z: ").append(String.join("; ", conflicts));
@@ -503,6 +529,7 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
         body.put("end", client.googleTime(end, allDay));
         if (!title.equals(current.title())) body.put("summary", title);
         if (!location.equals(current.location())) body.put("location", location);
+        if (!description.equals(current.description())) body.put("description", description);
         CalendarClient.CalendarEvent updated = detailsChange ? client.patch(user, calendar, current.id(), body) : current;
         if (calendarChange) updated = client.move(user, calendar, current.id(), target);
         Map<String, Object> result = new LinkedHashMap<>(describe(updated));
@@ -653,9 +680,10 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
             case "EXPORT_SCHEDULE" -> "Audit plan added to Google Tasks after the user approved it: " + data.get("tasksAdded")
                     + " task(s) in " + data.get("days") + " day(s), list " + data.get("list") + ". Each day's first task has the "
                     + "Google Maps route; the tasks show in Google Calendar on their days.";
-            case "CREATE" -> "Event added after the user approved it: " + data.get("title") + ", " + data.get("when") + "."
+            case "CREATE" -> "Event added after the user approved it: " + data.get("title") + ", " + data.get("when") + ", calendar \"" + data.get("calendar") + "\" (report exactly this calendar)."
                     + (data.containsKey("conflicts") ? " It overlaps other events; mention it." : "");
-            case "MOVE" -> "Event changed after the user approved it: " + data.get("title") + ", " + data.get("when") + "."
+            case "DELETE" -> "Event deleted after the user approved it: " + data.get("title") + ", " + data.get("when") + ", calendar \"" + data.get("calendar") + "\".";
+            case "MOVE" -> "Event changed after the user approved it: " + data.get("title") + ", " + data.get("when") + ", now in calendar \"" + data.get("calendar") + "\"" + (data.containsKey("calendarMovedFrom") ? " (moved from \"" + data.get("calendarMovedFrom") + "\")" : "") + "."
                     + (data.containsKey("conflicts") ? " It overlaps other events; mention it." : "");
             default -> "Calendar " + operation.toLowerCase(Locale.ROOT) + " done.";
         };

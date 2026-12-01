@@ -118,6 +118,11 @@ public class CalendarClient {
         return event(calendar, request(user, "POST", "calendars/" + encode(calendar.id()) + "/events", body));
     }
 
+    /** Deletes an event (Google events.delete). */
+    public void delete(String user, CalendarInfo calendar, String eventId) {
+        request(user, "DELETE", "calendars/" + encode(calendar.id()) + "/events/" + eventId(eventId), null);
+    }
+
     /** Moves an event to another calendar (Google events.move); the event keeps its id, time and details. */
     public CalendarEvent move(String user, CalendarInfo from, String eventId, CalendarInfo to) {
         return event(to, request(user, "POST", "calendars/" + encode(from.id()) + "/events/" + eventId(eventId) + "/move?destination=" + encode(to.id()), null));

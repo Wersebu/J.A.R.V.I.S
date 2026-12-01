@@ -122,6 +122,8 @@ class CalendarToolTest {
                     JsonNode sent = JSON.readTree(body);
                     response = "{\"id\":\"created1\",\"summary\":" + sent.path("summary") + ",\"start\":" + sent.path("start")
                             + ",\"end\":" + sent.path("end") + "}";
+                } else if (path.equals("/cal/calendars/" + PRIMARY + "/events/dentysta1") && method.equals("DELETE")) {
+                    response = "";
                 } else if (path.equals("/cal/calendars/" + PRIMARY + "/events/dentysta1/move") && method.equals("POST")) {
                     calls.add("MOVE_TO " + query);
                     response = "{\"id\":\"dentysta1\",\"summary\":\"Dentysta\",\"start\":{\"dateTime\":\"2026-10-15T10:00:00+02:00\"},\"end\":{\"dateTime\":\"2026-10-15T11:00:00+02:00\"}}";
@@ -292,6 +294,30 @@ class CalendarToolTest {
         assertThat(bodies.getLast().path("end").path("dateTime").asText()).isEqualTo("2026-10-15T17:00:00+02:00");
     }
 
+    /** Production 2026-12-01 22:10: duplicate events could not be removed. */
+    @Test
+    void deletingAnEventNeedsApprovalAndNamesTheCalendar() {
+        call("owner", "EVENTS");
+        approve = false;
+        ToolResult declined = call("owner", "DELETE", "index", 2);
+        assertThat(declined.errorCode()).isEqualTo("DECLINED");
+        assertThat(calls).noneMatch(call -> call.startsWith("DELETE"));
+
+        approve = true;
+        ToolResult result = call("owner", "DELETE", "index", 2);
+        assertThat(result.success()).as(result.message()).isTrue();
+        assertThat(result.changed()).isTrue();
+        assertThat(approvals.getLast()).contains("Jarvis chce usunąć wydarzenie z kalendarza", "Wydarzenie: Dentysta", "Kalendarz: Owner");
+        assertThat(calls).contains("DELETE /cal/calendars/" + PRIMARY + "/events/dentysta1");
+        assertThat(result.message()).contains("Event deleted", "calendar \"Owner\"");
+    }
+
+    @Test
+    void addedEventReportsItsCalendar() {
+        ToolResult result = call("owner", "CREATE", "title", "Test", "start", "2026-10-16 09:00");
+        assertThat(result.message()).contains("calendar \"Owner\"");
+    }
+
     /** Production 2026-12-01 20:17: "not in my calendar but the shared family one" - MOVE could not change the calendar. */
     @Test
     void movingAnEventToAnotherCalendar() {
@@ -452,11 +478,21 @@ class CalendarToolTest {
         assertThat(calls).doesNotContain("POST /tasks/users/@me/lists");
     }
 
+    /** User requirement 2026-12-01 22:16: the calendar must be able to edit and delete events. */
     @Test
-    void deletingIsNotOffered() {
+    void deletingRequiresAnEventListFirst() {
         ToolResult result = call("owner", "DELETE", "index", 1);
         assertThat(result.success()).isFalse();
-        assertThat(result.message()).contains("Deleting events is not available");
-        assertThat(tool.definition().operations()).noneMatch(op -> op.name().contains("DELETE"));
+        assertThat(result.message()).contains("call EVENTS first");
+        assertThat(tool.definition().operations()).anyMatch(op -> op.name().equals("DELETE") && op.safetyLevel() == com.jarvis.tools.schema.ToolSafetyLevel.WRITE);
+    }
+
+    @Test
+    void editingChangesTheDescription() {
+        call("owner", "EVENTS");
+        ToolResult result = call("owner", "MOVE", "index", 2, "description", "Zabrać kartę pacjenta");
+        assertThat(result.success()).as(result.message()).isTrue();
+        assertThat(approvals.getLast()).contains("Nowy opis: Zabrać kartę pacjenta");
+        assertThat(bodies.getLast().path("description").asText()).isEqualTo("Zabrać kartę pacjenta");
     }
 }

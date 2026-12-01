@@ -33,7 +33,7 @@ public enum GoogleService {
         if(java.util.Set.of("STATUS","DISCONNECT").contains(op))return java.util.Set.of();
         if(this==GMAIL)return java.util.Set.of(op.equals("CREATE_DRAFT")||op.equals("SEND_DRAFT")?"https://www.googleapis.com/auth/gmail.compose":"https://www.googleapis.com/auth/gmail.readonly");
         if(java.util.Set.of("TASKS","ADD_TASK","COMPLETE_TASK","EXPORT_SCHEDULE").contains(op))return java.util.Set.of("https://www.googleapis.com/auth/tasks"+(op.equals("TASKS")?".readonly":""));
-        return java.util.Set.of("https://www.googleapis.com/auth/"+(java.util.Set.of("CREATE","MOVE").contains(op)?"calendar.events":"calendar.readonly"));
+        return java.util.Set.of("https://www.googleapis.com/auth/"+(java.util.Set.of("CREATE","MOVE","DELETE").contains(op)?"calendar.events":"calendar.readonly"));
     }
     public static boolean permits(java.util.Set<String> granted,String required){
         if(granted.contains(required))return true;

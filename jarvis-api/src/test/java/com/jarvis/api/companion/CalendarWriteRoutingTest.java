@@ -31,7 +31,7 @@ class CalendarWriteRoutingTest {
         when(registry.definitions()).thenReturn(List.of(new ToolDefinition("calendar", "The user's connected Google Calendar", List.of(
                 new ToolOperationDefinition("CONNECT", "Connect Google Calendar", List.of(), true, ToolSafetyLevel.WRITE).setup(),
                 new ToolOperationDefinition("EVENTS", "Events in a range", List.of(), false, ToolSafetyLevel.READ),
-                new ToolOperationDefinition("CREATE", "Add an event; the user approves it on the PC", List.of(), true, ToolSafetyLevel.WRITE)))));
+                new ToolOperationDefinition("CREATE", "Add an event; the user approves it on the PC", List.of(), false, ToolSafetyLevel.WRITE)))));
         return new SemanticOrchestrator(List.of(provider), schemas, registry, tasks, new InMemoryCompanionStore(), mapper, true);
     }
 
