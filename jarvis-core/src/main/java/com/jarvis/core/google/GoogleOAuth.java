@@ -129,8 +129,11 @@ public class GoogleOAuth {
         var account=accounts.find(userId,service.provider());Set<String> required=service.requiredScopes(operation),granted=grantedScopes(userId,service);
         boolean known=account.isPresent()&&parse(account.get().secret(),service).path("scopesKnown").asBoolean(false);
         var missing=new java.util.HashSet<String>();if(known)for(String scope:required)if(!GoogleService.permits(granted,scope))missing.add(scope);
-        Access cached=access.get(key(userId,service));
-        IntegrationState state=account.isEmpty()?IntegrationState.DISCONNECTED:!missing.isEmpty()?IntegrationState.MISSING_SCOPE:cached==null?IntegrationState.REFRESH_REQUIRED:Instant.now().plusSeconds(45).isBefore(cached.expires())?IntegrationState.CONNECTED:IntegrationState.REFRESH_REQUIRED;
+        // A stored account with every required scope is usable: an absent or expiring hourly access token is renewed
+        // automatically from the refresh token on the next call. Reporting that as REFRESH_REQUIRED made the router tell
+        // the user "no access to your calendar" (production 2026-12-01 20:36). Real refresh failures are kept in
+        // `failures` and override this state below.
+        IntegrationState state=account.isEmpty()?IntegrationState.DISCONNECTED:!missing.isEmpty()?IntegrationState.MISSING_SCOPE:IntegrationState.CONNECTED;
         state=failures.getOrDefault(key(userId,service),state);
         return new IntegrationStatus(service.provider(),operation,state,account.isPresent(),known,granted,required,missing,state.name(),Instant.now());
     }

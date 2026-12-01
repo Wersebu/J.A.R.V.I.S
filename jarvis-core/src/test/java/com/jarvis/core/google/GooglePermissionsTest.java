@@ -37,4 +37,13 @@ class GooglePermissionsTest {
 
  @Test void duplicateCallbackNeverExchangesTheCodeTwice()throws Exception{seed("alice",READ);var authorization=oauth.begin("alice",GoogleService.GMAIL,Set.of(READ));oauth.complete("alice",authorization,"code");assertThatThrownBy(()->oauth.complete("alice",authorization,"code")).isInstanceOfSatisfying(GoogleException.class,e->assertThat(e.code()).isEqualTo("AUTHORIZATION_ALREADY_COMPLETED"));assertThat(tokenCalls).hasValue(1);}
  @Test void invalidGrantUpdatesAuthoritativeStateRatherThanLeavingConnected()throws Exception{seed("alice",READ);status.set(400);reply.set("{\"error\":\"invalid_grant\"}");assertThatThrownBy(()->oauth.accessToken("alice",GoogleService.GMAIL,false)).isInstanceOf(GoogleException.class);assertThat(oauth.operationStatus("alice",GoogleService.GMAIL,"READ").state()).isEqualTo(IntegrationState.AUTHORIZATION_REQUIRED);}
+ /** Production 2026-12-01 20:36: an expired hourly access token was reported as REFRESH_REQUIRED and the router refused to read. */
+ @Test void storedAccountWithoutCachedAccessTokenIsConnectedNotRefreshRequired()throws Exception{
+  seed("alice",READ);
+  assertThat(oauth.operationStatus("alice",GoogleService.GMAIL,"READ").state()).isEqualTo(com.jarvis.common.integration.IntegrationState.CONNECTED);
+  assertThat(tokenCalls.get()).as("reporting status never refreshes").isZero();
+  status.set(400);reply.set("{\"error\":\"invalid_grant\"}");
+  assertThatThrownBy(()->oauth.accessToken("alice",GoogleService.GMAIL,false));
+  assertThat(oauth.operationStatus("alice",GoogleService.GMAIL,"READ").state()).as("a real refresh failure is still reported").isNotEqualTo(com.jarvis.common.integration.IntegrationState.CONNECTED);
+ }
 }
