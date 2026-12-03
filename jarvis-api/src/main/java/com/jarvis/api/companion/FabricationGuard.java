@@ -31,6 +31,9 @@ final class FabricationGuard {
     /** A report claiming a completed change while no tool changed the user's data in this task. */
     static boolean unsupportedWriteClaim(String report, List<Map<String, Object>> rows) {
         if (!com.jarvis.common.ai.WriteClaim.claims(report)) return false;
+        if (Pattern.compile("(?iu)\\b(usunięto|usunąłem|usunęłam|deleted)\\b").matcher(report).find()
+                && rows.stream().noneMatch(row -> "DELETE".equalsIgnoreCase(Objects.toString(row.get("operation"), ""))
+                    && Boolean.TRUE.equals(row.get("success")) && Boolean.TRUE.equals(row.get("changed")))) return true;
         return rows.stream().noneMatch(row -> com.jarvis.common.ai.WriteClaim.dataWrite(Boolean.TRUE.equals(row.get("success")),
                 Boolean.TRUE.equals(row.get("changed")), Objects.toString(row.get("operation"), "")));
     }

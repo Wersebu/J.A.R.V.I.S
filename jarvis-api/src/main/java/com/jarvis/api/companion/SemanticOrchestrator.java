@@ -170,6 +170,14 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
         // Production 2026-12-01 23:15: "tak" / "ponów prosze" became the worker's name and whole goal; the router's resolved
         // intent ("add Obiad u babci to Familijne and delete the duplicates") never reached the worker.
         String resolvedGoal=route.path("currentIntent").asText("").isBlank()?current:route.path("currentIntent").asText("")+(route.path("currentIntent").asText("").contains(current)?"":"\nUser's own words: \""+current+"\"");
+        // Calendar list indices are local to one worker conversation. Reads/deletes/creates are
+        // dependent steps, never independent deliverables with isolated lists and permissions.
+        if(Set.copyOf(familyNames(route.path("families"))).equals(Set.of("calendar"))
+                &&strings(route.path("operations")).stream().anyMatch(op->Set.of("calendar__create","calendar__delete","calendar__move").contains(op))){
+            units=mapper.valueToTree(List.of(Map.of("name",shortText(route.path("currentIntent").asText(current),120),"goal",resolvedGoal,
+                    "families",List.of("calendar"),"requiresResearch",false,"sources","PRIVATE","subject","calendar-change","entities",strings(route.path("entities")))));
+            parallelResearch=false;
+        }
         if(independentTask&&(!units.isArray()||units.isEmpty()))units=mapper.valueToTree(List.of(Map.of("name",shortText(route.path("currentIntent").asText("").isBlank()?current:route.path("currentIntent").asText(""),120),"goal",resolvedGoal,"families",familyNames(route.path("families")),"requiresResearch",false,"subject","current-request")));
         boolean scopedDeliverables=mode.equals("DELEGATE")&&units.isArray()&&!units.isEmpty()
             &&java.util.stream.StreamSupport.stream(units.spliterator(),false).allMatch(unit->!familyNames(unit.path("families")).isEmpty());
@@ -320,7 +328,7 @@ public class SemanticOrchestrator implements AutonomousOrchestration {
         contract.put("userMessage",current);
         contract.put("subject",unit.path("subject").asText(""));
         contract.put("entities",strings(unit.path("entities")));
-        contract.put("sources",unit.path("sources").asText("PRIVATE"));
+        contract.put("sources",Set.copyOf(familyNames(unit.path("families"))).equals(Set.of("calendar"))?"PRIVATE":unit.path("sources").asText("PRIVATE"));
         contract.put("requiresResearch",unit.path("requiresResearch").asBoolean());
         // Follow-ups keep the user's own recent turns, so constraints the router dropped stay available.
         if(!"NEW".equals(route.path("relation").asText("NEW"))&&history!=null)

@@ -302,7 +302,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
             {
                 var observedRows=com.jarvis.tools.runtime.SourceEvidenceLedger.rows(history,entry.owner,entry.task.taskId());
                 var invented=new ArrayList<>(FabricationGuard.unobservedAddresses(result,observedRows,objective));
-                boolean falseWrite=entry.scope!=null&&!entry.scope.replaySafe()&&FabricationGuard.unsupportedWriteClaim(result,observedRows);
+                boolean falseWrite=FabricationGuard.unsupportedWriteClaim(result,observedRows);
                 if(falseWrite)invented.add("[claimed change without a write]");
                 if(!invented.isEmpty()){
                     LOG.warn("[FABRICATED_DATA] taskId={} unobservedAddresses={} corrected={}",entry.task.taskId(),invented.size(),fabricationCorrected);

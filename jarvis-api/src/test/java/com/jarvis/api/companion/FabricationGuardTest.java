@@ -89,5 +89,8 @@ class FabricationGuardTest {
         assertThat(FabricationGuard.unsupportedWriteClaim("Zapisano wydarzenie: obiad u babci Patrycji", connectOnly)).isTrue();
         assertThat(FabricationGuard.unsupportedWriteClaim("Zapisano wydarzenie: obiad u babci Patrycji", created)).isFalse();
         assertThat(FabricationGuard.unsupportedWriteClaim("Nie udało się dodać wydarzenia.", connectOnly)).isFalse();
+        assertThat(FabricationGuard.unsupportedWriteClaim("Uprzednio usunięto jedyne znalezione wydarzenie — Wizyta u babci", List.of())).isTrue();
+        assertThat(FabricationGuard.unsupportedWriteClaim("Usunięto wydarzenie", created)).isTrue();
+        assertThat(FabricationGuard.unsupportedWriteClaim("Usunięto wydarzenie", List.of(Map.of("operation", "DELETE", "success", true, "changed", true)))).isFalse();
     }
 }

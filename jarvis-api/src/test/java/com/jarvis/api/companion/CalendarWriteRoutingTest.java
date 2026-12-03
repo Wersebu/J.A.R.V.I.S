@@ -18,6 +18,26 @@ import static org.mockito.Mockito.*;
 
 /** Production 2026-12-01 18:52: "zapisz obiad u babci patrycji na 26 grudnia" became INTEGRATION_SETUP, then a refusal. */
 class CalendarWriteRoutingTest {
+    @Test
+    void calendarWriteStepsBecomeOnePrivateWorkerWithCompleteGoal() throws Exception {
+        var engine=engine();
+        var units=List.of("Read events", "Delete events", "Create event").stream().map(goal->Map.of(
+                "name",goal,"goal",goal,"families",List.of("calendar"),"sources","PUBLIC",
+                "requiresResearch",false,"subject",goal,"entities",List.of("2026-12-26"))).toList();
+        when(provider.toolChat(any(),anyList(),anyList(),any())).thenReturn(decision(Map.of(
+                "action","TOOLS","currentIntent","Replace three all-day entries on 26 December 2026 with Obiad u babci Patrycji in Familijne",
+                "answer","","relation","CONTINUATION","families",List.of("calendar"),"operations",List.of("calendar__events","calendar__delete","calendar__create"),"deliverables",units)));
+        when(tasks.submitOrchestration(anyString(),anyString(),anyString(),anyString(),anyList(),anySet(),anyBoolean()))
+                .thenReturn(new CompanionTasks.Task("root","CONVERSATION","RUNNING",50,null,java.time.Instant.now(),java.time.Instant.now(),null,null));
+        engine.orchestrate("owner","c","r","zamień trzy wpisy na Obiad u babci Patrycji w Familijne",brain);
+        @SuppressWarnings("unchecked") var agents=(org.mockito.ArgumentCaptor<List<AutonomousOrchestration.Agent>>)(Object)org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(tasks).submitOrchestration(anyString(),anyString(),anyString(),anyString(),agents.capture(),anySet(),anyBoolean());
+        assertEquals(1,agents.getValue().size());
+        var worker=agents.getValue().getFirst();
+        assertTrue(worker.goal().contains("26 December 2026")&&worker.goal().contains("Replace three all-day entries"),worker.goal());
+        assertTrue(worker.tools().containsAll(List.of("calendar__events","calendar__delete","calendar__create")));
+        assertEquals("PRIVATE",worker.contract().get("sources"));
+    }
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
     private final AIProvider provider = mock(AIProvider.class);
     private final CompanionTasks tasks = mock(CompanionTasks.class);
@@ -31,6 +51,7 @@ class CalendarWriteRoutingTest {
         when(registry.definitions()).thenReturn(List.of(new ToolDefinition("calendar", "The user's connected Google Calendar", List.of(
                 new ToolOperationDefinition("CONNECT", "Connect Google Calendar", List.of(), true, ToolSafetyLevel.WRITE).setup(),
                 new ToolOperationDefinition("EVENTS", "Events in a range", List.of(), false, ToolSafetyLevel.READ),
+                new ToolOperationDefinition("DELETE", "Delete an event; user approves on the PC", List.of(), false, ToolSafetyLevel.WRITE),
                 new ToolOperationDefinition("CREATE", "Add an event; the user approves it on the PC", List.of(), false, ToolSafetyLevel.WRITE)))));
         return new SemanticOrchestrator(List.of(provider), schemas, registry, tasks, new InMemoryCompanionStore(), mapper, true);
     }
@@ -77,7 +98,8 @@ class CalendarWriteRoutingTest {
     @Test
     void conversationStateNamesWriteOperations() {
         var state = engine().conversationState("owner", "c");
-        assertTrue(String.valueOf(state.get("capabilities")).contains("writeOperations=[CREATE]"), String.valueOf(state.get("capabilities")));
+        String capabilities=String.valueOf(state.get("capabilities"));
+        assertTrue(capabilities.contains("writeOperations=")&&capabilities.contains("CREATE")&&capabilities.contains("DELETE"),capabilities);
     }
 
     /** Production 2026-12-01 19:12: TOOLS with empty operations gave the worker read operations only. */
