@@ -38,6 +38,12 @@ public class ContextBudgetService implements InferenceContextPolicy {
         Plan previous = current.get();
         if (profiles == null) return new Scope(previous, null);
         var profile = profiles.resolve(type);
+        if(brain.provider().equals("openai")){
+            var selection=activeSelection();int physical=engines.getIfAvailable().contextPerRequest(selection);
+            int output=((Number)selection.parameters().getOrDefault("maxOutputTokens",8192)).intValue();
+            current.set(new Plan(profile,brain.model(),physical,physical,physical-output-512,output,512));
+            return new Scope(previous,null);
+        }
         String model = !brain.configurationId().isBlank()||profile.model().isBlank() ? brain.model() : profile.model();
         int max = metadata.resolve(model).maxContext();
         int physical = Math.min(profiles.physicalContext(), max);
@@ -78,6 +84,8 @@ public class ContextBudgetService implements InferenceContextPolicy {
     public Plan currentPlan() { return current.get(); }
     @Override public Selection prepare(Brain brain,AIJobType type,List<ModelMessage> messages,List<NativeToolDefinition> tools){return prepareWithSchema(brain,type,messages,tools,Map.of());}
     private Selection prepareReserved(Brain brain,AIJobType type,List<ModelMessage> messages,List<NativeToolDefinition> tools,int schemaTokens){
+        if(brain.provider().equals("openai"))return fitAdaptive(messages,tools,engines.getIfAvailable().contextPerRequest(activeSelection()),Integer.MAX_VALUE,
+                ((Number)activeSelection().parameters().getOrDefault("maxOutputTokens",8192)).intValue(),512,schemaTokens,InferenceProfileRegistry.Selection.EXTRACTIVE);
         if(brain.provider().equals("llamacpp")){int budget=alternateBudget(type);tools=compactTools(messages,tools,budget);var chosen=new ArrayList<NativeToolDefinition>();int used=0;
             if(ModelContextBudget.serialized(tools)<=budget/3)chosen.addAll(tools);else{
                 String query=messages.stream().filter(m->m.role().equals("user")).reduce((a,b)->b).map(ModelMessage::content).orElse("").toLowerCase(Locale.ROOT);
@@ -124,7 +132,7 @@ public class ContextBudgetService implements InferenceContextPolicy {
         current.set(new Plan(p.profile(),p.model(),p.physical(),p.modelMax(),selected.inputBudget()+reserve,selected.outputBudget(),p.margin()));
         return selected.messages();
     }
-    @Override public int inputBudget(Brain brain,AIJobType type){if(brain.provider().equals("llamacpp"))return alternateBudget(type);try(var scope=open(brain,type)){return current.get()==null?properties.maxInputTokens():current.get().input();}}
+    @Override public int inputBudget(Brain brain,AIJobType type){if(brain.provider().equals("openai"))return engines.getIfAvailable().contextPerRequest(activeSelection())-((Number)activeSelection().parameters().getOrDefault("maxOutputTokens",8192)).intValue()-512;if(brain.provider().equals("llamacpp"))return alternateBudget(type);try(var scope=open(brain,type)){return current.get()==null?properties.maxInputTokens():current.get().input();}}
     public Boolean thinkingSupported(){var plan=current.get();return plan==null?null:metadata.resolve(plan.model()).capabilities().contains("thinking");}
     public List<NativeToolDefinition> selectTools(List<ModelMessage> messages,List<NativeToolDefinition> tools){
         if(current.get()!=null)tools=compactTools(messages,tools,current.get().input());

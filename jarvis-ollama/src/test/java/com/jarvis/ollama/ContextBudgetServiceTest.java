@@ -5,6 +5,20 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ContextBudgetServiceTest {
+    @Test void openAiBudgetUsesRemoteSelectionWithoutOllamaMetadataOrToolPruning(){
+        var selected=new com.jarvis.common.ai.InferenceControl.Selection("api","openai","gpt-test",java.util.Map.of("contextSize",65536,"maxOutputTokens",8192));
+        var control=org.mockito.Mockito.mock(com.jarvis.common.ai.InferenceControl.class,org.mockito.Mockito.CALLS_REAL_METHODS);
+        org.mockito.Mockito.when(control.selection()).thenReturn(selected);
+        org.springframework.beans.factory.ObjectProvider<com.jarvis.common.ai.InferenceControl> engines=org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        org.mockito.Mockito.when(engines.getIfAvailable()).thenReturn(control);
+        var service=new ContextBudgetService(new AiContextProperties(4096,1024,0));service.engines(engines);
+        var brain=new com.jarvis.common.ai.Brain(com.jarvis.common.ai.BrainType.FAST,"openai","gpt-test","");
+        var tools=java.util.stream.IntStream.range(0,20).mapToObj(i->new com.jarvis.common.ai.NativeToolDefinition("tool"+i,"description",java.util.Map.of("type","object"))).toList();
+        var messages=java.util.List.of(com.jarvis.common.ai.ModelMessage.user("keep all tools"));
+        var prepared=service.prepareWithSchema(brain,com.jarvis.common.ai.AIJobType.CHAT,messages,tools,java.util.Map.of("type","object"));
+        assertThat(prepared.tools()).isEqualTo(tools);assertThat(prepared.outputBudget()).isEqualTo(8192);
+        assertThat(service.inputBudget(brain,com.jarvis.common.ai.AIJobType.CHAT)).isEqualTo(56832);
+    }
 
     private ContextBudgetService incidentBudget(com.jarvis.inference.BackendTokenizer tokenizer) {
         var selected=new com.jarvis.common.ai.InferenceControl.Selection("incident","llamacpp","model",java.util.Map.of("contextSize",8192,"parallelSlots",1,"maxOutputTokens",512));

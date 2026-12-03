@@ -10,6 +10,13 @@ import java.util.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 class InferenceControllerTest {
+ @Test void openAiKeyIsForwardedOnlyForAdminAndRedactedFromDiagnostics(){
+  var control=mock(InferenceControl.class);var c=controller(control);
+  var body=new InferenceController.SwitchRequest("openai","gpt-test",null,"sk-private");
+  assertThat(body.toString()).doesNotContain("sk-private");
+  assertThatThrownBy(()->c.configuration(body,request("USER",true))).hasMessageContaining("403");verifyNoInteractions(control);
+  c.configuration(body,request("ADMIN",true));verify(control).switchTo("openai","gpt-test",Map.of("apiKey","sk-private"));
+ }
  private InferenceController controller(InferenceControl control){ObjectProvider<InferenceControl> p=mock(ObjectProvider.class);when(p.getIfAvailable()).thenReturn(control);return new InferenceController(p);}
  private MockHttpServletRequest request(String role,boolean active){var r=new MockHttpServletRequest();r.setAttribute("jarvis.user",new UserAccount("u","u@test","User",role,active,Instant.now(),Instant.now()));return r;}
  @Test void missingIdentityIsDenied(){var control=mock(InferenceControl.class);assertThatThrownBy(()->controller(control).state(new MockHttpServletRequest())).isInstanceOf(ResponseStatusException.class).hasMessageContaining("403");verifyNoInteractions(control);}

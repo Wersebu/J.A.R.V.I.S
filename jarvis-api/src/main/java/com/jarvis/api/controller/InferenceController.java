@@ -28,16 +28,20 @@ public class InferenceController {
  @GetMapping("/installation") public Object installation(HttpServletRequest request){admin(request);return diagnostics().installation();}
  @PostMapping("/installation") public Object install(HttpServletRequest request){admin(request);return diagnostics().install();}
  @PostMapping("/benchmark") public Object benchmark(HttpServletRequest request){admin(request);return diagnostics().benchmark();}
- public record SwitchRequest(String engine,String model,Map<String,Object> parameters){}
+ public record SwitchRequest(String engine,String model,Map<String,Object> parameters,String apiKey){
+  public SwitchRequest(String engine,String model,Map<String,Object> parameters){this(engine,model,parameters,null);}
+  Map<String,Object> effectiveParameters(){var result=new LinkedHashMap<String,Object>(parameters==null?Map.of():parameters);if(apiKey!=null&&!apiKey.isBlank()){if(!"openai".equals(engine))throw new AIProviderException("INVALID_CREDENTIAL_ENGINE");result.put("apiKey",apiKey);}return result;}
+  @Override public String toString(){return "SwitchRequest[engine="+engine+", model="+model+", parameters=<redacted>, apiKey=<redacted>]";}
+ }
  public record ProcessRequest(String action){}
  private void admin(HttpServletRequest request){if(!(request.getAttribute("jarvis.user") instanceof UserAccount u)||!u.active()||!"ADMIN".equals(u.role()))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"INFERENCE_ADMIN_REQUIRED");}
  @GetMapping("/state") public Map<String,Object> state(HttpServletRequest request){admin(request);return control().state();}
  @GetMapping("/configuration") public Object configuration(HttpServletRequest request){admin(request);return control().selection();}
- @PutMapping("/configuration") public Object configuration(@RequestBody SwitchRequest body,HttpServletRequest request){admin(request);return control().switchTo(body.engine(),body.model(),body.parameters());}
+ @PutMapping("/configuration") public Object configuration(@RequestBody SwitchRequest body,HttpServletRequest request){admin(request);return control().switchTo(body.engine(),body.model(),body.effectiveParameters());}
  @GetMapping("/resources") public Object resources(HttpServletRequest request){admin(request);return control().state().get("resources");}
  @GetMapping("/engines") public Object engines(HttpServletRequest request){admin(request);return control().state().get("engines");}
  @GetMapping("/models") public Object models(@RequestParam String engine,HttpServletRequest request){admin(request);return control().models(engine);}
- @PostMapping("/selection") public Map<String,Object> select(@RequestBody SwitchRequest body,HttpServletRequest request){admin(request);return control().switchTo(body.engine(),body.model(),body.parameters());}
+ @PostMapping("/selection") public Map<String,Object> select(@RequestBody SwitchRequest body,HttpServletRequest request){admin(request);return control().switchTo(body.engine(),body.model(),body.effectiveParameters());}
  @PostMapping("/process") public Map<String,Object> process(@RequestBody ProcessRequest body,HttpServletRequest request){admin(request);return control().process(body.action());}
  @ExceptionHandler(AIProviderException.class) public org.springframework.http.ResponseEntity<Map<String,String>> failure(AIProviderException e){return org.springframework.http.ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("code",e.getMessage().split(":",2)[0],"message",e.getMessage()));}
 }
