@@ -123,7 +123,9 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
                 op("DISCONNECT", "Remove this user's calendar connection. Only on explicit request.", ToolSafetyLevel.WRITE, false).setup(),
                 op("CALENDARS", "The user's calendars (name, primary, read-only or writable).", ToolSafetyLevel.READ, false),
                 op("EVENTS", "Events in a time range, oldest first, with index numbers for MOVE, plus the open tasks due in that "
-                        + "range (and overdue ones). Times are already the user's local time; repeat them as given. Default: today.",
+                        + "range (and overdue ones). Times are already the user's local time; repeat them as given. Default: today. "
+                        + "For replacements read the known date WITHOUT calendar/query first: calendar filters the SOURCE, not the destination. "
+                        + "Empty filtered results include recoveryRead arguments. Never combine several titles in query.",
                         ToolSafetyLevel.READ, false,
                         day, from, to, days, arg("query", "Text to find in events, e.g. dentysta"), calendar),
                 op("FREE", "Free time slots in a range, between dayStart and dayEnd hours, at least durationMinutes long.",
@@ -240,6 +242,16 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
         lastLists.put(listKey, listed);
         Map<String, Object> result = base(range);
         result.put("events", items);
+        result.put("searchScope", Map.of("calendar", text(args, "calendar"), "query", text(args, "query"),
+                "from", range[0].toString(), "to", range[1].toString()));
+        if (items.isEmpty() && (!text(args, "calendar").isBlank() || !text(args, "query").isBlank())) {
+            result.put("recoveryRead", Map.of("tool", "calendar__events", "arguments",
+                    Map.of("from", range[0].toLocalDateTime().toString().replace('T', ' '),
+                            "to", range[1].toLocalDateTime().toString().replace('T', ' '))));
+            result.put("searchNote", "No matches in this filtered scope only. For a replacement/move execute recoveryRead "
+                    + "across shown calendars on the SAME date before claiming events are absent. Match titles separately using fresh indices. "
+                    + "The destination calendar is only for CREATE/MOVE.");
+        }
         // Tasks are a separate Google API; a missing permission must not hide the events.
         try {
             result.put("tasks", taskItems(listKey, openTasksIn(user, range, ""), range));

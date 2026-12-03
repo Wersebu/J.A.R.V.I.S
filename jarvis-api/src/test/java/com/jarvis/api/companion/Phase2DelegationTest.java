@@ -10,6 +10,27 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class Phase2DelegationTest {
+    @Test void queuedContextKeepsOriginalObjectiveInTheNextRound() throws Exception {
+        var chat=mock(ChatService.class);var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+        var messages=new CopyOnWriteArrayList<String>();
+        when(chat.chat(any())).thenAnswer(call->{
+            ChatRequest request=call.getArgument(0);messages.add(request.message());
+            if(messages.size()==1){entered.countDown();release.await(2,TimeUnit.SECONDS);}
+            return new ChatResponse("done");
+        });
+        try(var tasks=new CompanionTasks(chat,1)){
+            var adapter=new CompanionTaskSubmissionAdapter(tasks);
+            String id=adapter.submit("alice","source","Replace three all-day calendar entries","TASK","context-test").get("taskId").toString();
+            assertTrue(entered.await(2,TimeUnit.SECONDS));
+            adapter.instruct("alice",id,"Date: 26 December 2026; destination: Familijne");release.countDown();
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+            while(!tasks.get("alice",id).state().equals("COMPLETED")&&System.nanoTime()<deadline)Thread.sleep(5);
+            assertEquals("COMPLETED",tasks.get("alice",id).state());
+            assertEquals(2,messages.size());
+            assertTrue(messages.get(1).contains("Replace three all-day calendar entries"));
+            assertTrue(messages.get(1).contains("26 December 2026; destination: Familijne"));
+        }finally{release.countDown();}
+    }
     @Test void actualDelegationToolReturnsReceiptWhileWorkerIsStillBusy() throws Exception {
         var chat=mock(ChatService.class);var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
         when(chat.chat(any())).thenAnswer(i->{entered.countDown();release.await();return new ChatResponse("result");});

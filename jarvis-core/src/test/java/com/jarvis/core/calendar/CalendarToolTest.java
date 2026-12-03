@@ -203,6 +203,22 @@ class CalendarToolTest {
         server.stop(0);
     }
 
+    @Test
+    void emptyDestinationLookupOffersUnfilteredReadOnTheSameDate() {
+        ToolResult result = call("owner", "EVENTS", "day", "2026-10-15", "calendar", "Praca");
+        assertThat(result.success()).isTrue();
+        assertThat((List<?>) result.data().get("events")).isEmpty();
+        Map<?, ?> recovery = (Map<?, ?>) result.data().get("recoveryRead");
+        Map<?, ?> args = (Map<?, ?>) recovery.get("arguments");
+        assertThat(args.get("from")).isEqualTo("2026-10-15 00:00");
+        assertThat(args.get("to")).isEqualTo("2026-10-16 00:00");
+        assertThat(args.containsKey("calendar")).isFalse();
+        assertThat(args.containsKey("query")).isFalse();
+        ToolResult broad = call("owner", "EVENTS", "from", args.get("from"), "to", args.get("to"));
+        assertThat(broad.success()).isTrue();
+        assertThat((List<?>) broad.data().get("events")).isNotEmpty();
+    }
+
     private ToolResult call(String user, String operation, Object... pairs) {
         Map<String, Object> args = new LinkedHashMap<>();
         for (int i = 0; i < pairs.length; i += 2) args.put(String.valueOf(pairs[i]), pairs[i + 1]);

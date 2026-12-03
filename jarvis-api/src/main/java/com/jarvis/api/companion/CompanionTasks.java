@@ -292,8 +292,8 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
             String result=ResearchScope.call(DeliverableValidator.research(contract),()->chat.chat(request).response());
             synchronized(this){
                 if(!entry.instructions.isEmpty()){
-                    message="Continue the task with these additional authenticated user instructions:\n"+String.join("\n",entry.instructions);entry.instructions.clear();
-                    objective=objective+"\nAdditional user instructions were applied during execution.";
+                    objective=objective+"\nAdditional authenticated user instructions:\n"+String.join("\n",entry.instructions);
+                    message=objective;entry.instructions.clear();
                     continue;
                 }
             }
@@ -335,7 +335,7 @@ public class CompanionTasks implements AutoCloseable,CompanionEventSink {
                 if(!validation.acceptable())throw new IncompleteTaskException(validation.status().name()+": "+String.join("; ",validation.reasons()),result);
             }
             synchronized(this){
-                if(!entry.instructions.isEmpty()){message="Continue the task with these additional authenticated user instructions:\n"+String.join("\n",entry.instructions);entry.instructions.clear();continue;}
+                if(!entry.instructions.isEmpty()){objective=objective+"\nAdditional authenticated user instructions:\n"+String.join("\n",entry.instructions);message=objective;entry.instructions.clear();continue;}
                 entry.acceptingInstructions=false;
                 return result;
             }
