@@ -34,7 +34,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.net.*;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
+import java.nio.file.Path;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -131,7 +131,7 @@ class SemanticOrchestrationLiveTest {
         for(var worker:workers)if(!worker.state().equals("CANCELLED"))assertTrue(executions.stream().anyMatch(e->e.get("taskId").equals(worker.taskId()))||tasks.info(OWNER,worker.taskId()).get("tools").toString().contains("fx__")==false&&tasks.info(OWNER,worker.taskId()).get("tools").toString().contains("weather__")==false&&tasks.info(OWNER,worker.taskId()).get("tools").toString().contains("mail__")==false,"Worker must execute a real capability: "+worker);
         return row;
     }
-    private void save()throws Exception{Path root=Path.of("").toAbsolutePath();while(!Files.isDirectory(root.resolve("SHARED")))root=root.getParent();Files.writeString(root.resolve("SHARED/SEMANTIC_ORCHESTRATION_LIVE_RESULTS.json"),mapper.writerWithDefaultPrettyPrinter().writeValueAsString(Map.of("allAssertionsPassed",allAssertionsPassed,"restartScope","TASK_ENGINE_AND_SQLITE_REOPEN_NOT_JVM; see packaged test for actual JVM restart","model","gpt-oss:20b","providerResultsMocked",false,"externalData","CONTROLLED_HTTP_FIXTURES_NOT_LIVE_MARKET_OR_MAIL","maximumConcurrentToolCalls",maximum.get(),"redirects",redirects.get(),"planningFailures",store==null?List.of():store.all("orchestration-invalid"),"cases",report)));}
+    private void save()throws Exception{AcceptanceReportFiles.write("SEMANTIC_ORCHESTRATION_LIVE_RESULTS.json",mapper.writerWithDefaultPrettyPrinter().writeValueAsString(Map.of("allAssertionsPassed",allAssertionsPassed,"restartScope","TASK_ENGINE_AND_SQLITE_REOPEN_NOT_JVM; see packaged test for actual JVM restart","model","gpt-oss:20b","providerResultsMocked",false,"externalData","CONTROLLED_HTTP_FIXTURES_NOT_LIVE_MARKET_OR_MAIL","maximumConcurrentToolCalls",maximum.get(),"redirects",redirects.get(),"planningFailures",store==null?List.of():store.all("orchestration-invalid"),"cases",report)));}
     @Test void actualSemanticAgentExecutionAndRecovery()throws Exception{
         setup();try{
             String[] requests={"Cześć","Sprawdź kurs dolara","Sprawdź kurs dolara i pogodę w Warszawie","Sprawdź kurs dolara, pogodę na jutro w Warszawie i maile pod kątem niewykonanych zadań"};

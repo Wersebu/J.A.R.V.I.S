@@ -87,6 +87,8 @@ Core jest jedynym właścicielem swojego dziecka llama-server. systemd nadzoruje
 
 ## Streaming i reconnect
 
+Dla llama.cpp `timeoutSeconds` ogranicza oczekiwanie na nagłówki i pojedynczy zastój w odbiorze danych, nie całkowity czas aktywnego streamu. Jawny deadline zadania i anulowanie nadal mają pierwszeństwo.
+
 Windows nadal odbiera istniejące zdarzenia `/ws/jarvis`/Companion; brak osobnego parsera Ollamy i SSE. Core składa wieloczęściowe tool arguments według index/id, oddziela reasoning od widocznego content, wymaga finish_reason i `[DONE]`, odrzuca pustą lub reasoning-only finalną generację. Nie próbuje wydobywać tekstu z Harmony przez regex. Template/parser Harmony musi być prawidłowo obsługiwany przez konkretny zainstalowany llama-server; model VISION wskazany w specyfikacji nie jest uznawany za kompatybilny i nie ma workaroundu RAW. Zdarzenia SSE z jawnym id są deduplikowane; bez id nie zgaduje się duplikacji na podstawie fragmentów odpowiedzi. Powtórzenie słowa nie jest dowodem duplikatu.
 
 Nowe rodziny w istniejącym journal `/ws/companion`:

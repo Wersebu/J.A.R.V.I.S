@@ -19,7 +19,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import com.jarvis.common.time.PolishCalendarDate;
+
 import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -110,7 +113,7 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
 
     @Override
     public ToolDefinition definition() {
-        ToolArgumentDefinition day = arg("day", "today, tomorrow or a date 2026-10-15");
+        ToolArgumentDefinition day = arg("day", "today, tomorrow, ISO date, or the original Polish date (e.g. 31 grudnia 2026 roku or 31 grudnia; omitted year = the current year in the calendar time zone)");
         ToolArgumentDefinition from = arg("from", "Range start: 2026-10-15 or 2026-10-15 14:00 (instead of day)");
         ToolArgumentDefinition to = arg("to", "Range end (exclusive), same format; or use days");
         ToolArgumentDefinition days = intArg("days", "Number of days from day/from (1-62), e.g. 7 for 'this week'");
@@ -121,7 +124,7 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
                 op("CONNECT", "Connect this user's Google Calendar: opens the Google consent page on the user's PC and waits "
                         + "(up to 5 minutes). Only when the user asks to connect the calendar.", ToolSafetyLevel.WRITE, false).setup(),
                 op("DISCONNECT", "Remove this user's calendar connection. Only on explicit request.", ToolSafetyLevel.WRITE, false).setup(),
-                op("CALENDARS", "The user's calendars (name, primary, read-only or writable).", ToolSafetyLevel.READ, false),
+                op("CALENDARS", "The user's calendars (name, exact ID, primary, read-only or writable). Ask for clarification rather than guessing when a name is ambiguous.", ToolSafetyLevel.READ, false),
                 op("EVENTS", "Events in a time range, oldest first, with index numbers for MOVE, plus the open tasks due in that "
                         + "range (and overdue ones). Times are already the user's local time; repeat them as given. Default: today. "
                         + "For replacements read the known date WITHOUT calendar/query first: calendar filters the SOURCE, not the destination. "
@@ -139,20 +142,20 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
                         new ToolArgumentDefinition("allDay", "boolean", false, "All-day event (start is a date)"),
                         arg("location", "Place"), arg("description", "Notes"),
                         intArg("reminderMinutes", "Pop-up reminder this many minutes before (default: the calendar's default)"),
-                        arg("calendar", "Calendar name; empty = the primary calendar")),
+                        arg("calendar", "Calendar full name or exact ID; empty = the primary calendar")),
                 op("MOVE", "Edit an event from the last EVENTS list (index): new time, title, place or description, and/or move it "
                         + "to another calendar (e.g. a shared family calendar). The user must approve it on their PC.", ToolSafetyLevel.WRITE, false,
                         intArg("index", "Event number from the last EVENTS list"), arg("start", "New start (keeps the length unless end is given)"),
                         arg("end", "New end"), arg("title", "New title"), arg("location", "New place"), arg("description", "New description"),
-                        arg("calendar", "Destination calendar name to move the event to (see CALENDARS); empty = keep its calendar")),
+                        arg("calendar", "Destination calendar full name or exact ID (see CALENDARS); empty = keep its calendar")),
                 op("DELETE", "Delete an event from the last EVENTS list (index), e.g. a duplicate. The user must approve it on their PC.",
                         ToolSafetyLevel.WRITE, false, intArg("index", "Event number from the last EVENTS list")),
                 op("TASKS", "Open Google Tasks (to-dos), dated first then undated, with taskIndex numbers for COMPLETE_TASK. With a "
                         + "range: only tasks due in it plus overdue ones.", ToolSafetyLevel.READ, false,
-                        day, from, to, days, arg("list", "Task list name; empty = all lists")),
+                        day, from, to, days, arg("list", "Task list full name or exact ID; empty = all lists")),
                 op("ADD_TASK", "Add a task (to-do). Tasks have a date but no hour. The user must approve it on their PC.",
                         ToolSafetyLevel.WRITE, false, required("title", "Task"), arg("due", "Due date: today, tomorrow or 2026-10-15 (optional)"),
-                        arg("notes", "Notes"), arg("list", "Task list name; empty = the default list")),
+                        arg("notes", "Notes"), arg("list", "Task list full name or exact ID; empty = the default list")),
                 op("COMPLETE_TASK", "Mark a task from the last task list (taskIndex) as done. The user must approve it on their PC.",
                         ToolSafetyLevel.WRITE, false, intArg("taskIndex", "Task number from the last TASKS or EVENTS list")),
                 op("EXPORT_SCHEDULE", "Put the ACCEPTED store audit plan of this conversation (storeDataset.ACCEPT_PLAN) into Google "
@@ -223,7 +226,7 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
     private Map<String, Object> calendars(String user) {
         List<Map<String, Object>> calendars = new ArrayList<>();
         for (CalendarClient.CalendarInfo info : client.calendars(user)) {
-            calendars.add(Map.of("name", info.name(), "primary", info.primary(), "shown", info.selected(), "writable", info.writable()));
+            calendars.add(Map.of("id", info.id(), "name", info.name(), "primary", info.primary(), "shown", info.selected(), "writable", info.writable()));
         }
         return Map.of("calendars", calendars);
     }
@@ -624,9 +627,9 @@ public class CalendarTool implements JarvisTool, ToolSchemaProvider {
             case "pojutrze" -> today.plusDays(2);
             default -> {
                 try {
-                    yield LocalDate.parse(value.strip());
-                } catch (DateTimeParseException exception) {
-                    throw new GoogleException("Use today, tomorrow or a date like 2026-10-15 (got " + value + ").");
+                    yield PolishCalendarDate.parse(value, today).orElseGet(() -> LocalDate.parse(value.strip()));
+                } catch (DateTimeException exception) {
+                    throw new GoogleException("Use today, tomorrow or a valid date like 2026-12-31 or 31 grudnia (got " + value + ").");
                 }
             }
         };

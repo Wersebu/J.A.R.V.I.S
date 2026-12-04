@@ -38,6 +38,43 @@ class CalendarWriteRoutingTest {
         assertTrue(worker.tools().containsAll(List.of("calendar__events","calendar__delete","calendar__create")));
         assertEquals("PRIVATE",worker.contract().get("sources"));
     }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "sprawdź co mamy zaplanowane na 31grudnia 2026 roku",
+            "sprawdź co mamy zaplanowane na 31 grudnia",
+            "31 grudnia"
+    })
+    void readRoutingCarriesTheGroundedDateIntoTheWorker(String message) throws Exception {
+        var engine = engine();
+        String year = message.contains("2026") ? "2026" :
+                String.valueOf(java.time.LocalDate.now(java.time.ZoneId.of("Europe/Warsaw")).getYear());
+        var relation = message.equals("31 grudnia") ? "CONTINUATION" : "NEW";
+        when(provider.toolChat(any(), anyList(), anyList(), any())).thenAnswer(call -> {
+            List<ModelMessage> messages = call.getArgument(1);
+            var prompt = mapper.readTree(messages.getLast().content());
+            assertEquals(message, prompt.path("CURRENT_REQUEST").path("message").asText());
+            assertTrue(prompt.path("CALENDAR_DATE_HINTS").get(0).asText().endsWith(year + "-12-31"));
+            return decision(Map.of("action", "DELEGATE", "currentIntent", "Sprawdź plan na 31 grudnia",
+                    "relation", relation, "answer", "", "families", List.of("calendar"),
+                    "operations", List.of("calendar__events"), "deliverables", List.of(Map.of(
+                            "subject", "calendar-read", "name", "Plan dnia", "goal", "Odczytaj zaplanowane wydarzenia",
+                            "families", List.of("calendar"), "sources", "PRIVATE", "entities", List.of(), "requiresResearch", false))));
+        });
+        when(tasks.submitOrchestration(anyString(),anyString(),anyString(),anyString(),anyList(),anySet(),anyBoolean()))
+                .thenReturn(new CompanionTasks.Task("root","CONVERSATION","RUNNING",50,null,java.time.Instant.now(),java.time.Instant.now(),null,null));
+        var context = new AutonomousOrchestration.Context(message, List.of(
+                new AutonomousOrchestration.Reference("conversation", "USER", "previous", "Sprawdź mój kalendarz")),
+                List.of(), List.of(), List.of());
+        assertEquals("DELEGATE", engine.orchestrate("owner", "c", "read-december", context, brain).action());
+        @SuppressWarnings("unchecked") var agents = (org.mockito.ArgumentCaptor<List<AutonomousOrchestration.Agent>>)
+                (Object) org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(tasks).submitOrchestration(anyString(), anyString(), anyString(), anyString(), agents.capture(), anySet(), anyBoolean());
+        var worker = agents.getValue().getFirst();
+        assertTrue(worker.tools().contains("calendar__events"), worker.tools().toString());
+        assertFalse(worker.tools().contains("calendar__create"));
+        assertTrue(worker.goal().contains(year + "-12-31"), worker.goal());
+    }
+
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
     private final AIProvider provider = mock(AIProvider.class);
     private final CompanionTasks tasks = mock(CompanionTasks.class);

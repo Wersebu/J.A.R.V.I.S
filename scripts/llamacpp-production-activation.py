@@ -117,7 +117,7 @@ def backend_tests(base):
     if str(arguments.get('city', '')).lower() != 'warsaw': raise RuntimeError('TOOL_ARGUMENTS_INVALID')
     messages += [assistant, {'role': 'tool', 'tool_call_id': calls[0]['id'], 'content': '{"measurement":99937,"source":"local diagnostic probe"}'}]
     if '99937' not in (chat(messages, tools=[tool])['choices'][0]['message'].get('content') or ''): raise RuntimeError('TOOL_ROUNDTRIP_NOT_VERIFIED')
-    vision = chat([{'role': 'user', 'content': [{'type': 'text', 'text': 'Name the color of the LEFT half and the RIGHT half in English.'}, {'type': 'image_url', 'image_url': {'url': image_url()}}]}])['choices'][0]['message'].get('content') or ''
+    vision = chat([{'role': 'user', 'content': [{'type': 'image_url', 'image_url': {'url': image_url()}}, {'type': 'text', 'text': 'Name the color of the LEFT half and the RIGHT half in English.'}]}])['choices'][0]['message'].get('content') or ''
     if 'red' not in vision.lower() or 'blue' not in vision.lower() or vision.lower().index('red') > vision.lower().index('blue'): raise RuntimeError('VISION_COLORS_NOT_VERIFIED')
     barrier = threading.Barrier(3)
     def one(_):
@@ -127,9 +127,26 @@ def backend_tests(base):
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool: parallel = list(pool.map(one, range(3)))
     return {'streaming': 'PASS', 'reasoning': 'PASS', 'toolCalling': 'PASS', 'toolResultRoundtrip': 'PASS', 'visionColors': 'PASS', 'parallel': parallel, 'ocr': 'NOT_VERIFIED', 'structuredOutput': 'NOT_VERIFIED'}
 
+def structured_probe(base, model):
+    # Use the same response_format envelope as Core; verify actual content, not HTTP 200.
+    schema = {'type': 'object', 'properties': {'code': {'type': 'string', 'enum': ['probe-ok']}},
+              'required': ['code'], 'additionalProperties': False}
+    result = request(base, '/v1/chat/completions', {
+        'model': model, 'messages': [{'role': 'user', 'content': 'Return code probe-ok using the supplied schema.'}],
+        'stream': True, 'max_tokens': 1024,
+        'response_format': {'type': 'json_schema', 'json_schema': {'name': 'response', 'strict': True, 'schema': schema}},
+    }, stream=True)
+    try:
+        valid = json.loads(result['content']) == {'code': 'probe-ok'}
+    except ValueError:
+        valid = False
+    if not valid:
+        raise RuntimeError('STRUCTURED_OUTPUT_NOT_VERIFIED')
+    return 'PASS'
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['baseline', 'prepare-measurement', 'measure', 'activate', 'check'])
+    parser.add_argument('mode', choices=['baseline', 'prepare-measurement', 'measure', 'activate', 'check', 'probe'])
     parser.add_argument('--profile', type=pathlib.Path, default=pathlib.Path('config/llamacpp-production-selection.json'))
     parser.add_argument('--model-root', type=pathlib.Path, default=pathlib.Path('/mnt/dysk8tb/llamacpp-models'))
     parser.add_argument('--baseline', type=pathlib.Path, default=pathlib.Path('activation-baseline.json'))
@@ -139,6 +156,15 @@ def main():
     parser.add_argument('--core', default='http://127.0.0.1:8080'); parser.add_argument('--backend', default='http://127.0.0.1:8082')
     args = parser.parse_args()
     if args.core != 'http://127.0.0.1:8080' or args.backend != 'http://127.0.0.1:8082': parser.error('This deployment procedure is loopback-only, Core8080 / llama8082')
+    if args.mode == 'probe':
+        # Exercises only the running loopback backend. No Core token, switching, unloading or restart.
+        model = request(args.backend, '/v1/models')['data'][0]['id']
+        tests = backend_tests(args.backend)
+        tests['structuredOutput'] = structured_probe(args.backend, model)
+        report = {'mode': 'probe', 'model': model, 'backendTests': tests, 'productionAcceptance': 'NOT_VERIFIED'}
+        write(args.output, report)
+        print('BACKEND_PROBE_PASS')
+        return
     if args.mode == 'prepare-measurement':
         if not args.token_file: parser.error('prepare-measurement requires --token-file and a maintenance window')
         token = args.token_file.read_text().strip()
