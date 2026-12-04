@@ -52,6 +52,7 @@ class CalendarToolTest {
     private ConnectedAccountRepository accounts;
     private CalendarTool tool;
     private final List<String> calls = new CopyOnWriteArrayList<>();
+    private final List<String> eventQueries = new CopyOnWriteArrayList<>();
     private final List<JsonNode> bodies = new CopyOnWriteArrayList<>();
     private final List<String> approvals = new CopyOnWriteArrayList<>();
     private volatile boolean approve = true;
@@ -75,6 +76,7 @@ class CalendarToolTest {
                 calls.add(method + " " + path);
                 if (!body.isBlank()) bodies.add(JSON.readTree(body));
                 String query = exchange.getRequestURI().getQuery() == null ? "" : exchange.getRequestURI().getQuery();
+                if (query.contains("timeMin=")) eventQueries.add(query);
                 if (!"Bearer access-owner".equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
                     status = 401;
                     response = "{}";
@@ -110,6 +112,13 @@ class CalendarToolTest {
                             + "{\"id\":\"" + PRIMARY + "\",\"summary\":\"Owner\",\"primary\":true,\"selected\":true,\"accessRole\":\"owner\"},"
                             + "{\"id\":\"pl.polish#holiday@group.v.calendar.google.com\",\"summary\":\"Święta w Polsce\",\"selected\":true,\"accessRole\":\"reader\"},"
                             + "{\"id\":\"work@group.calendar.google.com\",\"summary\":\"Praca\",\"selected\":false,\"accessRole\":\"writer\"}]}";
+                } else if (path.equals("/cal/calendars/" + PRIMARY + "/events") && method.equals("GET")
+                        && query.contains("timeMin=2026-12-31")) {
+                    response = """
+                            {"items":[{"id":"sylwester","summary":"Spotkanie sylwestrowe",
+                            "start":{"dateTime":"2026-12-31T19:00:00+01:00"},
+                            "end":{"dateTime":"2026-12-31T21:00:00+01:00"}}]}
+                            """;
                 } else if (path.equals("/cal/calendars/" + PRIMARY + "/events") && method.equals("GET")) {
                     response = "{\"items\":["
                             + "{\"id\":\"imieniny1\",\"summary\":\"Imieniny Jadwigi\",\"start\":{\"date\":\"2026-10-15\"},\"end\":{\"date\":\"2026-10-16\"},\"transparency\":\"transparent\"},"
@@ -225,6 +234,26 @@ class CalendarToolTest {
         AtomicReference<ToolResult> result = new AtomicReference<>();
         CurrentUserContext.runAs(user, () -> result.set(tool.execute(new ToolRequest("calendar", operation, "c1", "r", "", "", args))));
         return result.get();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"31 grudnia 2026 roku", "31grudnia 2026 roku", "31 grudnia", "2026-12-31"})
+    void polishDecember31ReadsTheActualDateAndReturnsTheEvent(String day) {
+        ToolResult result = call("owner", "EVENTS", "day", day);
+
+        assertThat(result.success()).as(result.message()).isTrue();
+        assertThat(eventQueries).isNotEmpty().allSatisfy(query -> assertThat(query)
+                .contains("timeMin=2026-12-31T00:00:00+01:00", "timeMax=2027-01-01T00:00:00+01:00"));
+        assertThat((String) result.data().get("range")).contains("31 grudnia 2026");
+        assertThat(result.data().get("events").toString()).contains("Spotkanie sylwestrowe", "19:00");
+        assertThat(approvals).isEmpty();
+    }
+
+    @Test
+    void invalidPolishDayDoesNotRollOverOrQueryGoogle() {
+        ToolResult result = call("owner", "EVENTS", "day", "31 listopada 2026");
+        assertThat(result.success()).isFalse();
+        assertThat(eventQueries).isEmpty();
     }
 
     @Test

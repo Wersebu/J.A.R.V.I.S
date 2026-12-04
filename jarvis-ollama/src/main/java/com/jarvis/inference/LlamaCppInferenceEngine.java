@@ -76,38 +76,38 @@ public class LlamaCppInferenceEngine implements AIProvider {
     var request=HttpRequest.newBuilder(URI.create(properties.baseUrl()+"/v1/chat/completions")).timeout(timeout).header("Content-Type","application/json").header("X-Request-ID",requestId).POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body))).build();
     long started=System.nanoTime();long[] first={0},reasoningChunks={0};
     var response=http.send(request,HttpResponse.BodyHandlers.ofInputStream());
-    try(var input=response.body()){
-     InferenceDeadline.attach(input);
-     // HttpRequest timeout ends at headers for InputStream bodies; close stalled streams explicitly.
-     try(var timer=Executors.newSingleThreadScheduledExecutor(r->{var t=new Thread(r,"llama-body-timeout");t.setDaemon(true);return t;})){
-      var alarm=timer.schedule(()->{try{input.close();}catch(IOException ignored){}},timeout.toMillis(),TimeUnit.MILLISECONDS);
-      try{
-       var privateText=new ArrayList<String>();for(var m:messages){privateText.add(m.content());for(var call:m.toolCalls())privateText.add(mapper.writeValueAsString(call.arguments()));}
-       if(response.statusCode()!=200){
-        byte[] raw=input.readNBytes(8192);JsonNode parsed=null;try{parsed=mapper.readTree(raw);}catch(IOException unstructured){/* typed as generic backend error below */}
-        var failure=LlamaBackendError.http(response.statusCode(),parsed,privateText);
-        org.slf4j.LoggerFactory.getLogger(getClass()).warn("LLAMA_HTTP_ERROR requestId={} stage={} engine=llamacpp model={} code=BACKEND_HTTP_{} details={}",requestId,InferenceProfileContext.current(),brain.model(),response.statusCode(),failure.details());
-        var correlation=Map.<String,Object>of("requestId",requestId,"engine",provider(),"model",brain.model(),"profile",Objects.toString(InferenceProfileContext.current(),"default"),"configurationId",selected.configurationId());
-        LlamaErrorCapture.save(errorCaptureDirectory,mapper,body,correlation,failure.details()).ifPresent(path->org.slf4j.LoggerFactory.getLogger(getClass()).warn("LLAMA_ERROR_CAPTURE requestId={} file={} privacy=OWNER_ONLY_REQUEST_REPLAY",requestId,path));
-        throw failure;
-       }
-       ModelResponse result;
-       try{result=new OpenAiStreamDecoder(mapper,privateText).decode(new BufferedReader(new InputStreamReader(input,java.nio.charset.StandardCharsets.UTF_8)),e->{if(e.type()==ModelStreamEvent.Type.FIRST_TOKEN){first[0]=System.nanoTime();if(events!=null)events.publish(CognitiveEventType.FIRST_TOKEN_RECEIVED,"RECEIVED","First model output received",null,Map.of("latencyMs",TimeUnit.NANOSECONDS.toMillis(first[0]-started),"provider",provider()));}if(e.type()==ModelStreamEvent.Type.REASONING){if(reasoningChunks[0]++==0&&events!=null)events.publish(CognitiveEventType.THINKING_STARTED,"STARTED","Provider reasoning started",null,Map.of("channel","REASONING","provider",provider()));}if(e.type()==ModelStreamEvent.Type.REASONING&&events!=null)events.publish(CognitiveEventType.THINKING_TOKEN,"THINKING",e.text(),null,Map.of("text",e.text(),"index",reasoningChunks[0],"channel","REASONING","provider",provider()));sink.accept(e);});}
-       catch(LlamaBackendError failure){
-        org.slf4j.LoggerFactory.getLogger(getClass()).error("LLAMA_SSE_ERROR requestId={} engine=llamacpp model={} profile={} configurationId={} elapsedMs={} reasoningChunks={} details={}",requestId,brain.model(),InferenceProfileContext.current(),selected.configurationId(),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started),reasoningChunks[0],failure.details());
-        var correlation=Map.<String,Object>of("requestId",requestId,"engine",provider(),"model",brain.model(),"profile",Objects.toString(InferenceProfileContext.current(),"default"),"configurationId",selected.configurationId());
-        LlamaErrorCapture.save(errorCaptureDirectory,mapper,body,correlation,failure.details()).ifPresent(path->org.slf4j.LoggerFactory.getLogger(getClass()).warn("LLAMA_ERROR_CAPTURE requestId={} file={} privacy=OWNER_ONLY_REQUEST_REPLAY",requestId,path));
-        throw failure;
-       }
-       if(reasoningChunks[0]>0&&events!=null)events.publish(CognitiveEventType.THINKING_FINISHED,"FINISHED","Provider reasoning finished",null,Map.of("channel","REASONING","chunks",reasoningChunks[0],"provider",provider()));
-       manager.metrics(started,first[0],result.usage());
-       if(events!=null){var usage=new LinkedHashMap<String,Object>();usage.put("provider",provider());usage.put("model",brain.model());usage.put("measured",result.usage().promptTokens()>0);if(result.usage().promptTokens()>0){usage.put("inputTokens",result.usage().promptTokens());usage.put("outputTokens",result.usage().completionTokens());}events.publish(CognitiveEventType.TOKEN_USAGE,"MEASURED","Model token usage",null,usage);}
-       return result;
-      }finally{alarm.cancel(false);timer.shutdownNow();}
+    try(var rawInput=response.body()){
+     InferenceDeadline.attach(rawInput);
+     // HttpRequest bounds header wait; only a stalled read should terminate a progressing SSE body.
+     var input=new LlamaIdleInputStream(rawInput,timeout);
+     var privateText=new ArrayList<String>();for(var m:messages){privateText.add(m.content());for(var call:m.toolCalls())privateText.add(mapper.writeValueAsString(call.arguments()));}
+     if(response.statusCode()!=200){
+      byte[] raw=input.readNBytes(8192);JsonNode parsed=null;try{parsed=mapper.readTree(raw);}catch(IOException unstructured){/* typed as generic backend error below */}
+      var failure=LlamaBackendError.http(response.statusCode(),parsed,privateText);
+      org.slf4j.LoggerFactory.getLogger(getClass()).warn("LLAMA_HTTP_ERROR requestId={} stage={} engine=llamacpp model={} code=BACKEND_HTTP_{} details={}",requestId,InferenceProfileContext.current(),brain.model(),response.statusCode(),failure.details());
+      var correlation=Map.<String,Object>of("requestId",requestId,"engine",provider(),"model",brain.model(),"profile",Objects.toString(InferenceProfileContext.current(),"default"),"configurationId",selected.configurationId());
+      LlamaErrorCapture.save(errorCaptureDirectory,mapper,body,correlation,failure.details()).ifPresent(path->org.slf4j.LoggerFactory.getLogger(getClass()).warn("LLAMA_ERROR_CAPTURE requestId={} file={} privacy=OWNER_ONLY_REQUEST_REPLAY",requestId,path));
+      throw failure;
      }
+     ModelResponse result;
+     try{result=new OpenAiStreamDecoder(mapper,privateText).decode(new BufferedReader(new InputStreamReader(input,java.nio.charset.StandardCharsets.UTF_8)),e->{if(e.type()==ModelStreamEvent.Type.FIRST_TOKEN){first[0]=System.nanoTime();if(events!=null)events.publish(CognitiveEventType.FIRST_TOKEN_RECEIVED,"RECEIVED","First model output received",null,Map.of("latencyMs",TimeUnit.NANOSECONDS.toMillis(first[0]-started),"provider",provider()));}if(e.type()==ModelStreamEvent.Type.REASONING){if(reasoningChunks[0]++==0&&events!=null)events.publish(CognitiveEventType.THINKING_STARTED,"STARTED","Provider reasoning started",null,Map.of("channel","REASONING","provider",provider()));}if(e.type()==ModelStreamEvent.Type.REASONING&&events!=null)events.publish(CognitiveEventType.THINKING_TOKEN,"THINKING",e.text(),null,Map.of("text",e.text(),"index",reasoningChunks[0],"channel","REASONING","provider",provider()));sink.accept(e);});}
+     catch(LlamaBackendError failure){
+      org.slf4j.LoggerFactory.getLogger(getClass()).error("LLAMA_SSE_ERROR requestId={} engine=llamacpp model={} profile={} configurationId={} elapsedMs={} reasoningChunks={} details={}",requestId,brain.model(),InferenceProfileContext.current(),selected.configurationId(),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started),reasoningChunks[0],failure.details());
+      var correlation=Map.<String,Object>of("requestId",requestId,"engine",provider(),"model",brain.model(),"profile",Objects.toString(InferenceProfileContext.current(),"default"),"configurationId",selected.configurationId());
+      LlamaErrorCapture.save(errorCaptureDirectory,mapper,body,correlation,failure.details()).ifPresent(path->org.slf4j.LoggerFactory.getLogger(getClass()).warn("LLAMA_ERROR_CAPTURE requestId={} file={} privacy=OWNER_ONLY_REQUEST_REPLAY",requestId,path));
+      throw failure;
+     }
+     if(reasoningChunks[0]>0&&events!=null)events.publish(CognitiveEventType.THINKING_FINISHED,"FINISHED","Provider reasoning finished",null,Map.of("channel","REASONING","chunks",reasoningChunks[0],"provider",provider()));
+     manager.metrics(started,first[0],result.usage());
+     if(events!=null){var usage=new LinkedHashMap<String,Object>();usage.put("provider",provider());usage.put("model",brain.model());usage.put("measured",result.usage().promptTokens()>0);if(result.usage().promptTokens()>0){usage.put("inputTokens",result.usage().promptTokens());usage.put("outputTokens",result.usage().completionTokens());}events.publish(CognitiveEventType.TOKEN_USAGE,"MEASURED","Model token usage",null,usage);}
+     return result;
     }
    }finally{if(gateway==null)fallbackSlots.release();}
   }catch(InterruptedException e){Thread.currentThread().interrupt();throw new AIProviderException("CANCELLED",e);}
+   catch(LlamaIdleInputStream.IdleTimeoutException e){
+    if(Thread.currentThread().isInterrupted())throw new AIProviderException("CANCELLED",e);
+    throw new AIProviderException("INFERENCE_STREAM_IDLE_TIMEOUT: no response data from llama-server",e);
+   }
    catch(IOException e){throw new AIProviderException("INFERENCE_TRANSPORT_FAILED",e);}
  }
  private final Map<String,Boolean> templateSystemSupport=new ConcurrentHashMap<>();
@@ -132,12 +132,14 @@ public class LlamaCppInferenceEngine implements AIProvider {
  private Map<String,Object> message(ModelMessage m){
   Map<String,Object> row=new LinkedHashMap<>();row.put("role",m.role());row.put("content",m.content());
   if(!m.images().isEmpty()){
-   var parts=new ArrayList<Map<String,Object>>();parts.add(Map.of("type","text","text",m.content()));
+   var parts=new ArrayList<Map<String,Object>>();
    for(var image:m.images()){byte[] bytes;try{bytes=Base64.getDecoder().decode(image.base64Data());}catch(IllegalArgumentException e){throw new AIProviderException("INVALID_IMAGE");}
     String mime=bytes.length>3&&(bytes[0]&255)==0xff&&(bytes[1]&255)==0xd8?"image/jpeg":bytes.length>8&&(bytes[0]&255)==137&&bytes[1]==80&&bytes[2]==78&&bytes[3]==71?"image/png":null;
     if(mime==null)throw new AIProviderException("UNSUPPORTED_IMAGE_FORMAT: PNG/JPEG required");
     parts.add(Map.of("type","image_url","image_url",Map.of("url","data:"+mime+";base64,"+image.base64Data())));
-   }row.put("content",parts);
+   }
+   // The GPT-OSS Vision template expects image parts before the question.
+   parts.add(Map.of("type","text","text",m.content()));row.put("content",parts);
   }
   if(!m.toolCallId().isEmpty())row.put("tool_call_id",m.toolCallId());
   if(!m.toolCalls().isEmpty())row.put("tool_calls",m.toolCalls().stream().map(t->{try{return Map.of("id",t.id(),"type","function","function",Map.of("name",t.name(),"arguments",mapper.writeValueAsString(t.arguments())));}catch(Exception e){throw new AIProviderException("INVALID_TOOL_ARGUMENTS",e);}}).toList());

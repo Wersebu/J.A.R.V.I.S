@@ -23,7 +23,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.env.*;
 import org.springframework.test.util.ReflectionTestUtils;
 import java.net.http.HttpClient;
-import java.nio.file.*;
+import java.nio.file.Path;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -81,8 +81,8 @@ class AutonomousOllamaLiveTest {
             assertTrue(tasks.list("live-test").stream().allMatch(t->t.state().equals("COMPLETED")&&t.result().length()>120));
             assertEquals(4,persisted.stream().filter(m->m.role()==MessageRole.ASSISTANT).count());assertFalse(interactive[0].isBlank());
             var report=new LinkedHashMap<String,Object>();report.put("model","gpt-oss:20b");report.put("inferenceSlots",1);report.put("taskWorkers",3);report.put("interactiveMs",interactiveMs);report.put("totalMs",TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));report.put("interactive",interactive[0]);report.put("tasks",tasks.list("live-test"));report.put("messages",persisted);
-            Path root=Path.of("").toAbsolutePath();while(!Files.isDirectory(root.resolve("SHARED"))&&root.getParent()!=null)root=root.getParent();
-            Files.writeString(root.resolve("SHARED/AUTONOMOUS_OLLAMA_LIVE_RESULTS.json"),mapper.writerWithDefaultPrettyPrinter().writeValueAsString(report));
+
+            AcceptanceReportFiles.write("AUTONOMOUS_OLLAMA_LIVE_RESULTS.json",mapper.writerWithDefaultPrettyPrinter().writeValueAsString(report));
         }
     }
 }

@@ -11,7 +11,11 @@ Draft202012Validator.check_schema(schema)
 for example in examples:
     document=dict(schema);document['$ref']='#/$defs/'+example['schema']
     Draft202012Validator(document,format_checker=FormatChecker()).validate(example['value'])
-negative=[('SwitchRequest',{'engine':'llamacpp','model':'a.gguf','parameters':{'command':'shell'}}),('SwitchRequest',{'engine':'llamacpp','model':'a.gguf','parameters':{'parallelSlots':2}}),('DownloadRequest',{'engine':'llamacpp','repository':'org/repo','revision':'main','file':'a.gguf','sha256':'b'*64})]
+# Multi-slot llama.cpp configurations are supported (1..16).
+for slots in (1, 2, 16):
+    validator=Draft202012Validator(dict(schema, **{'$ref':'#/$defs/SwitchRequest'}))
+    validator.validate({'engine':'llamacpp','model':'a.gguf','parameters':{'parallelSlots':slots}})
+negative=[('SwitchRequest',{'engine':'llamacpp','model':'a.gguf','parameters':{'command':'shell'}}),('SwitchRequest',{'engine':'llamacpp','model':'a.gguf','parameters':{'parallelSlots':17}}),('DownloadRequest',{'engine':'llamacpp','repository':'org/repo','revision':'main','file':'a.gguf','sha256':'b'*64})]
 for name,value in negative:
     document=dict(schema);document['$ref']='#/$defs/'+name
     assert list(Draft202012Validator(document).iter_errors(value)),(name,value)

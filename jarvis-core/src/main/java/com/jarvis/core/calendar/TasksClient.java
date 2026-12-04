@@ -19,7 +19,6 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -116,12 +115,7 @@ public class TasksClient {
         List<TaskList> all = lists(user);
         if (all.isEmpty()) throw new GoogleException("The Google account has no task list.");
         if (listName == null || listName.isBlank()) return all;
-        String wanted = listName.strip().toLowerCase(Locale.ROOT);
-        List<TaskList> match = all.stream().filter(l -> l.title().toLowerCase(Locale.ROOT).contains(wanted)).toList();
-        if (match.isEmpty()) {
-            throw new GoogleException("No task list named " + listName + ". Lists: " + String.join(", ", all.stream().map(TaskList::title).toList()));
-        }
-        return List.of(match.getFirst());
+        return List.of(GoogleNamedTarget.select(all, listName, "task list", TaskList::id, TaskList::title));
     }
 
     private static Task task(TaskList list, JsonNode item) {

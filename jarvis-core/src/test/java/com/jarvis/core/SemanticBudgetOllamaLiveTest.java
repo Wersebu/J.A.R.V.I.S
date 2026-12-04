@@ -16,7 +16,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.mock.env.MockEnvironment;
 import java.net.http.HttpClient;
-import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -60,9 +59,8 @@ class SemanticBudgetOllamaLiveTest {
     verify(tasks,never()).submitOrchestration(anyString(),anyString(),anyString(),anyString(),anyList(),anySet());
    }
   }finally{
-   Path root=Path.of("").toAbsolutePath();while(!Files.isDirectory(root.resolve("SHARED")))root=root.getParent();
-   Files.createDirectories(root.resolve("SHARED/releases/2026-11-29-semantic-hotfix"));
-   Files.writeString(root.resolve("SHARED/releases/2026-11-29-semantic-hotfix/real-ollama.json"),mapper.writerWithDefaultPrettyPrinter().writeValueAsString(report));
+
+   AcceptanceReportFiles.write("real-ollama.json",mapper.writerWithDefaultPrettyPrinter().writeValueAsString(report));
   }
  }
  @Test void realModelPerformsDependentNativeCallsAgainstControlledFixtures()throws Exception{
@@ -84,7 +82,7 @@ class SemanticBudgetOllamaLiveTest {
    }
   }
   assertEquals(List.of("weather__resolve","weather__forecast"),executed);assertTrue(answer.contains("8"));assertTrue(answer.toUpperCase(Locale.ROOT).contains("FIXTURE"));
-  Path root=Path.of("").toAbsolutePath();while(!Files.isDirectory(root.resolve("SHARED")))root=root.getParent();Files.createDirectories(root.resolve("SHARED/releases/2026-11-29-semantic-hotfix"));
-  Files.writeString(root.resolve("SHARED/releases/2026-11-29-semantic-hotfix/real-ollama-toolcalling.json"),mapper.writerWithDefaultPrettyPrinter().writeValueAsString(Map.of("inference","REAL_OLLAMA","externalTools","CONTROLLED_IN_PROCESS_FIXTURES_NOT_LIVE_WEATHER","contextPerRequest",8192,"operations",executed,"answer",answer)));
+
+  AcceptanceReportFiles.write("real-ollama-toolcalling.json",mapper.writerWithDefaultPrettyPrinter().writeValueAsString(Map.of("inference","REAL_OLLAMA","externalTools","CONTROLLED_IN_PROCESS_FIXTURES_NOT_LIVE_WEATHER","contextPerRequest",8192,"operations",executed,"answer",answer)));
  }
 }

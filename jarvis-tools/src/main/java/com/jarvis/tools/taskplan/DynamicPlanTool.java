@@ -16,7 +16,7 @@ public class DynamicPlanTool implements JarvisTool,ToolSchemaProvider {
     private ToolArgumentDefinition arg(String name,String type,boolean required,String description){return new ToolArgumentDefinition(name,type,required,description);}
     private ToolOperationDefinition op(String name,List<ToolArgumentDefinition> args){return new ToolOperationDefinition(name,getDescription(),args,false,ToolSafetyLevel.READ);}
     public ToolDefinition definition(){return new ToolDefinition(getName(),getDescription(),List.of(
-        op("CREATE",List.of(arg("title","string",true,"Public task goal"),new ToolArgumentDefinition("steps",true,ToolJsonSchema.arrayOf(ToolJsonSchema.string("Executable public action"),"1..100 step titles")))),
+        op("CREATE",List.of(arg("title","string",true,"Public task goal"),new ToolArgumentDefinition("steps",true,ToolJsonSchema.arrayOf(ToolJsonSchema.string("Executable public action"),"One or more executable step titles")))),
         op("GET",List.of()),
         op("ADD_STEP",List.of(arg("expectedRevision","integer",true,"Current revision"),arg("title","string",true,"New executable action"),arg("description","string",false,"Optional public description"),arg("position","integer",true,"Zero-based insertion position"))),
         op("UPDATE_STEP",List.of(arg("expectedRevision","integer",true,"Current revision"),arg("stepId","string",true,"Step UUID"),arg("status","string",true,"IN_PROGRESS, COMPLETED, FAILED, SKIPPED or CANCELLED"),arg("resultSummary","string",false,"Verified public result or skip reason"),arg("error","string",false,"Public error"),arg("evidenceRef","string",false,"Backend-issued executionEvidenceRef; required for COMPLETED"))),

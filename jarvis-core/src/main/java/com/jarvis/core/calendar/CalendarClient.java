@@ -24,7 +24,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -139,16 +138,7 @@ public class CalendarClient {
     public List<CalendarInfo> chooseCalendars(String user, String calendar, boolean forWriting) {
         List<CalendarInfo> all = calendars(user);
         if (calendar != null && !calendar.isBlank()) {
-            String wanted = calendar.strip().toLowerCase(Locale.ROOT);
-            List<CalendarInfo> match = all.stream().filter(c -> c.id().equalsIgnoreCase(wanted) || c.name().toLowerCase(Locale.ROOT).equals(wanted)).toList();
-            if (match.isEmpty()) {
-                match = all.stream().filter(c -> c.name().toLowerCase(Locale.ROOT).contains(wanted)).toList();
-            }
-            if (match.isEmpty()) {
-                throw new GoogleException("No calendar named " + calendar + ". Calendars: "
-                        + String.join(", ", all.stream().map(CalendarInfo::name).toList()));
-            }
-            return List.of(match.getFirst());
+            return List.of(GoogleNamedTarget.select(all, calendar, "calendar", CalendarInfo::id, CalendarInfo::name));
         }
         if (forWriting) {
             return all.stream().filter(CalendarInfo::primary).findFirst().map(List::of)

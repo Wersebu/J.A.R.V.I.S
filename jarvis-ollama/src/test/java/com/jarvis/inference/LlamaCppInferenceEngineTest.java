@@ -47,7 +47,7 @@ class LlamaCppInferenceEngineTest {
  @Test void incompleteStreamIsNotRetried(){response="data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\n";assertThatThrownBy(()->engine.chat(brain,"x")).hasMessageContaining("INCOMPLETE_GENERATION");assertThat(calls).hasValue(1);}
  @Test void capabilityErrorPreventsHttp(){doThrow(new AIProviderException("CAPABILITY_REQUIRED: TOOLS")).when(manager).validateCapabilities(anyList(),anyList(),anyMap());assertThatThrownBy(()->engine.toolChat(brain,List.of(),List.of(new NativeToolDefinition("x","",Map.of())),AIJobType.CHAT)).hasMessageContaining("CAPABILITY_REQUIRED");assertThat(calls).hasValue(0);}
  @Test void perSlotOverflowIsRejectedBeforeHttp(){when(manager.selection()).thenReturn(new InferenceControl.Selection("config-1","llamacpp","m.gguf",Map.of("contextSize",24576,"parallelSlots",3,"maxOutputTokens",1024)));assertThatThrownBy(()->engine.chat(brain,"x".repeat(24000))).hasMessageContaining("CONTEXT_BUDGET_EXCEEDED");assertThat(calls).hasValue(0);}
- @Test void forwardsVisionImageWithoutEmbeddingBase64InText(){String png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQ2sAAAAASUVORK5CYII=";engine.streamChat(brain,List.of(ModelMessage.user("Identify object and color",List.of(new ImageAttachment(png,"image.png")))),List.of(),Map.of(),AIJobType.CHAT,e->{});assertThat(request.get().path("messages").get(0).path("content").get(1).path("image_url").path("url").asText()).isEqualTo("data:image/png;base64,"+png);}
+ @Test void forwardsVisionImageWithoutEmbeddingBase64InText(){String png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQ2sAAAAASUVORK5CYII=";engine.streamChat(brain,List.of(ModelMessage.user("Identify object and color",List.of(new ImageAttachment(png,"image.png")))),List.of(),Map.of(),AIJobType.CHAT,e->{});assertThat(request.get().path("messages").get(0).path("content").get(0).path("image_url").path("url").asText()).isEqualTo("data:image/png;base64,"+png);assertThat(request.get().path("messages").get(0).path("content").get(1).path("text").asText()).isEqualTo("Identify object and color");}
  @Test void preservesReasoningSeparatelyFromVisibleContent(){response="data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"private reasoning\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"visible answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";var result=engine.toolChat(brain,List.of(ModelMessage.user("question")),List.of(),AIJobType.CHAT);assertThat(result.content()).isEqualTo("visible answer");assertThat(result.thinking()).isEqualTo("private reasoning");}
  @Test void backendErrorDetailsAreBoundedAndDoNotEchoPromptOrCredentials()throws Exception{
   String body="{\"error\":{\"code\":\"context_exceeded\",\"type\":\"invalid_request_error\",\"n_ctx\":8192,\"message\":\"context overflow; SECRET_TOKEN prompt data\"}}";
@@ -67,6 +67,44 @@ class LlamaCppInferenceEngineTest {
   var tool=new NativeToolDefinition("conversation__answer","Deliver the final answer only",Map.of("type","object","properties",Map.of("answer",Map.of("type","string")),"required",List.of("answer"),"additionalProperties",false));
   assertThat(engine.toolChat(brain,messages,List.of(tool),AIJobType.CHAT).content()).isEqualTo("hello");assertThat(request.get().path("max_tokens").asInt()).isEqualTo(1240);assertThat(request.get().path("messages").get(0).path("content").asText()).startsWith(messages.getFirst().content());
   engine.chat(brain,"Next message");assertThat(request.get().path("max_tokens").asInt()).isEqualTo(2048);assertThat(calls).hasValue(2);
+ }
+ @Test void continuingSseCanOutliveTheConfiguredIdleTimeout()throws Exception{
+  when(manager.selection()).thenReturn(new InferenceControl.Selection("config-1","llamacpp","m.gguf",Map.of("timeoutSeconds",2,"contextSize",4096)));
+  server.removeContext("/v1/chat/completions");server.createContext("/v1/chat/completions",e->{
+   e.getRequestBody().readAllBytes();e.getResponseHeaders().add("Content-Type","text/event-stream");e.sendResponseHeaders(200,0);
+   try(var body=e.getResponseBody()){
+    byte[] chunk="data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"part \"}}]}\n\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    for(int i=0;i<5;i++){
+     body.write(chunk);body.flush();
+     try{Thread.sleep(500);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();return;}
+    }
+    body.write(response.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+   }
+  });
+  assertThat(engine.toolChat(brain,List.of(ModelMessage.user("Keep streaming")),List.of(),AIJobType.CHAT).content()).isEqualTo("part ".repeat(5)+"hello");
+ }
+ @Test void aStalledBodyTimesOutAndTheNextRequestCanUseTheSlot()throws Exception{
+  when(manager.selection()).thenReturn(new InferenceControl.Selection("config-1","llamacpp","m.gguf",Map.of("timeoutSeconds",2,"contextSize",4096)));
+  var release=new java.util.concurrent.CountDownLatch(1);
+  server.removeContext("/v1/chat/completions");server.createContext("/v1/chat/completions",e->{
+   e.getRequestBody().readAllBytes();e.getResponseHeaders().add("Content-Type","text/event-stream");e.sendResponseHeaders(200,0);
+   try(var body=e.getResponseBody()){
+    if(calls.incrementAndGet()==1){
+     body.write("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));body.flush();
+     try{release.await(6,java.util.concurrent.TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+    }else{
+     body.write(response.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+   }
+  });
+  var visible=new ArrayList<String>();
+  try{
+   assertThatThrownBy(()->engine.streamChat(brain,List.of(ModelMessage.user("hello")),List.of(),Map.of(),AIJobType.CHAT,event->{
+    if(event.type()==ModelStreamEvent.Type.CONTENT)visible.add(event.text());
+   })).hasMessageContaining("INFERENCE_STREAM_IDLE_TIMEOUT");
+   assertThat(visible).containsExactly("partial");assertThat(calls).hasValue(1);
+  }finally{release.countDown();}
+  assertThat(engine.toolChat(brain,List.of(ModelMessage.user("Next")),List.of(),AIJobType.CHAT).content()).isEqualTo("hello");assertThat(calls).hasValue(2);
  }
  @Test void sseFailureAfterReasoningIsCorrelatedAndNeverRetried()throws Exception{
   String privateRequest="PRIVATE REQUEST CONTENT abcdefghijklmnop";

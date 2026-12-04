@@ -25,6 +25,16 @@ class ProtocolTests(unittest.TestCase):
         with patch.object(activation, 'request', side_effect=[{}, [{'n_ctx': 8192}] * 3]):
             self.assertEqual(8192, activation.limits('unused')['verifiedContextPerSlot'])
 
+    def test_structured_probe_requires_valid_schema_content(self):
+        with patch.object(activation, 'request', return_value={'content': '{"code":"probe-ok"}'}) as request:
+            self.assertEqual('PASS', activation.structured_probe('unused', 'fixture'))
+            body = request.call_args.args[2]
+            self.assertTrue(body['stream'])
+            self.assertTrue(body['response_format']['json_schema']['strict'])
+        with patch.object(activation, 'request', return_value={'content': 'probe-ok'}):
+            with self.assertRaisesRegex(RuntimeError, 'STRUCTURED_OUTPUT_NOT_VERIFIED'):
+                activation.structured_probe('unused', 'fixture')
+
     def test_backend_checks_parse_real_sse_and_preserve_tool_call_ids(self):
         bodies = []
         class Handler(BaseHTTPRequestHandler):
@@ -42,7 +52,9 @@ class ProtocolTests(unittest.TestCase):
                         assert messages[-1]['tool_call_id'] == 'actual-call-id'
                         msg = {'content': '99937'}
                     else: msg = {'content': None, 'tool_calls': [{'id': 'actual-call-id', 'type': 'function', 'function': {'name': 'read_probe', 'arguments': '{"city":"Warsaw"}'}}]}
-                elif isinstance(messages[-1]['content'], list): msg = {'content': 'Left red, right blue'}
+                elif isinstance(messages[-1]['content'], list):
+                    assert [part['type'] for part in messages[-1]['content']] == ['image_url', 'text']
+                    msg = {'content': 'Left red, right blue'}
                 else: msg = {'content': 'OK'}
                 self.send(json.dumps({'choices': [{'message': msg}]}))
         server = ThreadingHTTPServer(('127.0.0.1', 0), Handler); worker = threading.Thread(target=server.serve_forever); worker.start()
