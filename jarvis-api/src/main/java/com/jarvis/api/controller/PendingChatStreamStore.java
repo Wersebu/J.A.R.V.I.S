@@ -52,8 +52,9 @@ class PendingChatStreamStore {
      * @param request chat request to hold
      * @return correlation token
      */
-    String store(ChatRequest request) {
+    synchronized String store(ChatRequest request) {
         sweepExpired();
+        if(pending.size()>=1024)throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,"Too many pending streams");
         String token = UUID.randomUUID().toString();
         pending.put(token, new Entry(request, CurrentUserContext.requiredUserId(), clock.instant().plus(ttl)));
         return token;
@@ -65,11 +66,14 @@ class PendingChatStreamStore {
      * @param token correlation token
      * @return the held request, or empty when the token is unknown, expired, or already consumed
      */
-    Optional<PendingChatRequest> consume(String token) {
-        Entry entry = pending.remove(token);
+    synchronized Optional<PendingChatRequest> consume(String token) {
+        Entry entry = pending.get(token);
         if (entry == null || clock.instant().isAfter(entry.expiresAt())) {
+            if(entry!=null)pending.remove(token);
             return Optional.empty();
         }
+        if(!entry.userId().equals(CurrentUserContext.requiredUserId()))return Optional.empty();
+        pending.remove(token);
         return Optional.of(new PendingChatRequest(entry.request(), entry.userId()));
     }
 

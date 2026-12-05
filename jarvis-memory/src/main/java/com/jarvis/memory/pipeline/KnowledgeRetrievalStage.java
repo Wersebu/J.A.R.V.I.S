@@ -27,6 +27,7 @@ import java.util.UUID;
 @Service
 @Order(60)
 public class KnowledgeRetrievalStage implements PipelineStage {
+    @Autowired(required=false) private com.jarvis.common.auth.UserAccessPolicy access;
 
     private static final Logger LOGGER = LoggerFactory.getLogger(KnowledgeRetrievalStage.class);
     /** Follow-ups this short ("next", "co to za piosenka?") are read together with the previous user turns. */
@@ -63,6 +64,7 @@ public class KnowledgeRetrievalStage implements PipelineStage {
     @Override
     public PipelineContext execute(PipelineContext context) {
         String message = context.request().message() == null ? "" : context.request().message().trim();
+        if(access!=null&&!access.permits(com.jarvis.common.auth.CurrentUserContext.requiredUserId(),"knowledge.shared"))return context.withRetrievalResult(new RetrievalResult(message,0,0,List.of()));
         if (router == null || message.isBlank()) {
             return context.withRetrievalResult(new RetrievalResult(message, 0, 0, List.of()));
         }
@@ -77,7 +79,7 @@ public class KnowledgeRetrievalStage implements PipelineStage {
             workflow = router.route(query);
             if (workflow.isPresent()) reason = "topic";
         }
-        String conversation = context.conversationId() == null ? "" : context.conversationId();
+        String conversation = com.jarvis.common.auth.CurrentUserContext.requiredUserId()+"/"+(context.conversationId() == null ? "" : context.conversationId());
         if (workflow.isPresent()) {
             lastRouted.put(conversation, new Routed(workflow.get(), java.time.Instant.now()));
         } else if (continuation && lastRouted.get(conversation) instanceof Routed last

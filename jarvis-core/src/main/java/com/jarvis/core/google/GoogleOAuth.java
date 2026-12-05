@@ -154,13 +154,16 @@ public class GoogleOAuth {
     /** Starts consent for one service with a loopback redirect on the user's device. */
     public Authorization begin(GoogleService service) {return begin(null,service,service.requiredScopes("READ"));}
     public Authorization begin(String userId,GoogleService service,Set<String> required) {
+        return begin(userId,service,required,"http://127.0.0.1:" + callbackPort + "/callback");
+    }
+    /** Redirect chosen by trusted server configuration, never by model or request parameters. */
+    public Authorization begin(String userId,GoogleService service,Set<String> required,String redirect) {
         if (!configured()) {
             throw new GoogleException(service.label() + " is not set up on the Jarvis server: the administrator must put the Google "
                     + "OAuth client (Desktop app JSON) on the server and set JARVIS_GMAIL_CLIENT_FILE.");
         }
         String verifier = random();
         String state = random();
-        String redirect = "http://127.0.0.1:" + callbackPort + "/callback";
         Map<String, String> query = new LinkedHashMap<>();
         query.put("client_id", client()[0]);
         query.put("response_type", "code");

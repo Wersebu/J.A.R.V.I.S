@@ -16,6 +16,34 @@ import java.util.UUID;
 @Repository
 public class SQLiteJarvisAuthRepository implements JarvisAuthRepository {
 
+    @Override public java.util.Set<String> permissions(String userId) {
+        try (var c=connectionFactory.openConnection(); var s=c.prepareStatement("SELECT permission FROM user_permissions WHERE user_id = ?")) {
+            s.setString(1,userId); var grants=new java.util.HashSet<String>();
+            try(var r=s.executeQuery()){while(r.next())grants.add(r.getString(1));} return java.util.Set.copyOf(grants);
+        } catch(SQLException e){throw new IllegalStateException("Cannot read permissions",e);}
+    }
+    @Override public void savePermissions(String userId, java.util.Set<String> grants) {
+        try(var c=connectionFactory.openConnection()) {
+            c.setAutoCommit(false);
+            try(var d=c.prepareStatement("DELETE FROM user_permissions WHERE user_id = ?")) {d.setString(1,userId);d.executeUpdate();}
+            try(var s=c.prepareStatement("INSERT INTO user_permissions(user_id,permission) VALUES (?,?)")) {
+                for(String grant:grants){s.setString(1,userId);s.setString(2,grant);s.addBatch();}s.executeBatch();
+            } c.commit();
+        }catch(SQLException e){throw new IllegalStateException("Cannot save permissions",e);}
+    }
+    @Override public void updateAccount(String id,String role,boolean active,Instant now) {
+        try(var c=connectionFactory.openConnection();var s=c.prepareStatement("UPDATE users SET role=?,active=?,updated_at=? WHERE id=?")) {
+            s.setString(1,role);s.setInt(2,active?1:0);s.setString(3,now.toString());s.setString(4,id);s.executeUpdate();
+        }catch(SQLException e){throw new IllegalStateException("Cannot update account",e);}
+    }
+    @Override public void resetPassword(String id,String hash,Instant now){execute("UPDATE users SET password_hash=?,updated_at=? WHERE id=?",hash,now.toString(),id);}
+    @Override public void revokeSessions(String id){execute("UPDATE user_sessions SET revoked_at=? WHERE user_id=?",Instant.now().toString(),id);}
+    @Override public List<java.util.Map<String,Object>> accounts(){
+        try(var c=connectionFactory.openConnection();var s=c.prepareStatement("SELECT id,email,display_name,role,active,last_login_at FROM users ORDER BY email");var r=s.executeQuery()) {
+            var result=new ArrayList<java.util.Map<String,Object>>();while(r.next())result.add(java.util.Map.of("id",r.getString(1),"email",r.getString(2),"displayName",r.getString(3),"role",r.getString(4),"active",r.getInt(5)!=0,"lastLoginAt",r.getString(6)));return result;
+        }catch(SQLException e){throw new IllegalStateException("Cannot list accounts",e);}
+    }
+
     private final SQLiteConnectionFactory connectionFactory;
 
     public SQLiteJarvisAuthRepository(SQLiteConnectionFactory connectionFactory) {

@@ -1,0 +1,88 @@
+{
+  "date": "2026-12-05",
+  "environment": "Windows / JDK 21.0.9",
+  "java": {
+    "remote-security-reviewed-verify.log": {
+      "tests": 1429,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 12,
+      "buildSuccess": true,
+      "sha256": "dfee047302ed55672e4ce47b836f2aac8dd00655e8c52c1d39d388205c9884ea",
+      "skippedSuites": [
+        {
+          "class": "com.jarvis.tools.information.InformationToolsLiveTest",
+          "skipped": 1
+        },
+        {
+          "class": "com.jarvis.inference.LlamaErrorCaptureTest",
+          "skipped": 1
+        },
+        {
+          "class": "com.jarvis.inference.MultiEngineOllamaLiveTest",
+          "skipped": 1
+        },
+        {
+          "class": "com.jarvis.core.AutonomousOllamaLiveTest",
+          "skipped": 1
+        },
+        {
+          "class": "com.jarvis.core.CompanionIntelligenceOllamaLiveTest",
+          "skipped": 1
+        },
+        {
+          "class": "com.jarvis.core.RealIngressAuditTest",
+          "skipped": 1
+        },
+        {
+          "class": "com.jarvis.core.RealResearchConversationTest",
+          "skipped": 1
+        },
+        {
+          "class": "com.jarvis.core.ResearchConversationOllamaLiveTest",
+          "skipped": 2
+        },
+        {
+          "class": "com.jarvis.core.SemanticBudgetOllamaLiveTest",
+          "skipped": 2
+        },
+        {
+          "class": "com.jarvis.core.SemanticOrchestrationLiveTest",
+          "skipped": 1
+        }
+      ]
+    },
+    "remote-security-corrected-release.log": {
+      "tests": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "buildSuccess": true,
+      "sha256": "f49dd280aaf90a93491fce5bff58ff11cde681c472e63d466a7f58912264e41b",
+      "skippedSuites": []
+    }
+  },
+  "deploymentPythonTests": {
+    "tests": 4,
+    "failures": 0
+  },
+  "companionSchemaExamples": 23,
+  "inferenceSchemaExamples": {
+    "valid": 14,
+    "invalidRejected": 3
+  },
+  "knownFailures": [
+    "Explicit local SHARED contract byte comparison differs",
+    "Legacy verify_chat_concurrency_web fixture does not support orchestration__decide"
+  ],
+  "realInfrastructureTested": false,
+  "jarSha256": "9cbfc016a0f05a6aac974becd805a0c509d3fa1c9f4a0cf0f2d8a745d29aac2f",
+  "baseCommit": "4722c6ee532f592e8e021c5e091113d640727edb",
+  "windowsBranchCommit": "e458a22336856c19a1846c8e9705d8e6ce9768f5",
+  "packagedLan": "PASS",
+  "packagedProxyHeaderSimulation": "PASS",
+  "realImageAndTextUpload": "PASS",
+  "realProcessRestart": "PASS",
+  "browserInteractionTested": false,
+  "changedSourceFilesSha256": "73dda4d1c64185e90690b42bd9f817ebf0a07c4d49994bd4a84fbb90c83f5cef"
+}

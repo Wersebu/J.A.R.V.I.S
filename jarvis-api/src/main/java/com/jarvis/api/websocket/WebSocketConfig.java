@@ -18,6 +18,7 @@ import org.springframework.web.socket.server.standard.ServletServerContainerFact
 @Configuration
 @EnableWebSocket
 public class WebSocketConfig implements WebSocketConfigurer {
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private AuthenticatedSocketGuard socketGuard;
 
     private final ChatService chatService;
     private final ObjectMapper objectMapper;
@@ -63,7 +64,8 @@ public class WebSocketConfig implements WebSocketConfigurer {
      */
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        registry.addHandler(new JarvisWebSocketHandler(chatService, objectMapper, windowsMcpBridgeGateway, mcpServerManager, chatRunRegistry), "/ws/jarvis")
+        var handler=new JarvisWebSocketHandler(chatService, objectMapper, windowsMcpBridgeGateway, mcpServerManager, chatRunRegistry);
+        registry.addHandler(socketGuard==null?handler:socketGuard.wrap(handler), "/ws/jarvis")
                 .addInterceptors(authInterceptor)
                 .setAllowedOrigins("*");
     }

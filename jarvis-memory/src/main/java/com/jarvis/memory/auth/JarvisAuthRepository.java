@@ -6,6 +6,13 @@ import java.util.Optional;
 
 public interface JarvisAuthRepository {
 
+    default java.util.Set<String> permissions(String userId) { return java.util.Set.of(); }
+    default void updateAccount(String userId, String role, boolean active, Instant now) { throw new UnsupportedOperationException(); }
+    default void savePermissions(String userId, java.util.Set<String> grants) { throw new UnsupportedOperationException(); }
+    default void resetPassword(String userId, String hash, Instant now) { throw new UnsupportedOperationException(); }
+    default void revokeSessions(String userId) { throw new UnsupportedOperationException(); }
+    default List<java.util.Map<String,Object>> accounts() { return List.of(); }
+
     boolean hasUsers();
 
     UserAccount createUser(String email, String passwordHash, String displayName, String role, Instant now);

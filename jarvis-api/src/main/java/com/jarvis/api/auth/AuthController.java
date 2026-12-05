@@ -43,7 +43,7 @@ public class AuthController {
         try {
             return AuthResponse.from(authService.login(request.email(), request.password()));
         } catch (IllegalArgumentException exception) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password.", exception);
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password.");
         }
     }
 
@@ -78,9 +78,11 @@ public class AuthController {
     }
 
     public record AuthRequest(String email, String password, String displayName) {
+        @Override public String toString(){return "AuthRequest[redacted]";}
     }
 
     public record AuthResponse(String accessToken, UserResponse user, String expiresAt) {
+        @Override public String toString(){return "AuthResponse[redacted]";}
         static AuthResponse from(AuthenticatedSession session) {
             return new AuthResponse(session.token(), UserResponse.from(session.user()), session.expiresAt().toString());
         }
