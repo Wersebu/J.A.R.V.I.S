@@ -35,6 +35,11 @@ class MultiEngineCognitivePipelineTest {
   p.add("jarvis.model.active-model-file",()->ROOT.resolve("active-model.txt").toString());
  }
  @Autowired CognitivePipelineExecutor pipeline;
+ @Autowired com.jarvis.memory.sqlite.SQLiteConnectionFactory authFixtureDatabase;
+ @BeforeEach void provisionAuthenticatedFixture() throws Exception {
+  // These pipeline tests enter below HTTP authentication; provision the asserted actor explicitly.
+  try(var c=authFixtureDatabase.openConnection();var s=c.prepareStatement("INSERT OR IGNORE INTO users(id,email,password_hash,display_name,role,active,created_at,updated_at,last_login_at) VALUES ('engine-test','engine-test@example.test','fixture-no-login','Simulated pipeline actor','ADMIN',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','')")){s.executeUpdate();}
+ }
  @Autowired CognitiveEventBus bus;
  @Autowired com.jarvis.memory.conversation.DefaultConversationTitleService titleService;
  @AfterEach void awaitTitleJobs()throws Exception{

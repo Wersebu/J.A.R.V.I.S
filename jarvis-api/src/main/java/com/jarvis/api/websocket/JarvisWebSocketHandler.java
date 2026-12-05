@@ -108,7 +108,9 @@ public class JarvisWebSocketHandler extends TextWebSocketHandler {
      */
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
-        AutoCloseable logSubscription = JarvisLogBroadcaster.subscribe(event -> send(session, event));
+        AutoCloseable logSubscription = () -> {};
+        if(session.getAttributes().get("jarvis.user") instanceof com.jarvis.memory.auth.UserAccount u && "ADMIN".equals(u.role()))
+            logSubscription = JarvisLogBroadcaster.subscribe(event -> send(session, event));
         session.getAttributes().put(LOG_SUBSCRIPTION_ATTRIBUTE, logSubscription);
         AutoCloseable cognitiveEventSubscription = CognitiveEventBroadcaster.subscribe(event -> sendOwnedEvent(session, event));
         session.getAttributes().put(COGNITIVE_EVENT_SUBSCRIPTION_ATTRIBUTE, cognitiveEventSubscription);
@@ -335,7 +337,7 @@ public class JarvisWebSocketHandler extends TextWebSocketHandler {
             }
         }
         if (ownerUserId.isBlank()) {
-            send(session, event);
+            if(session.getAttributes().get("jarvis.user") instanceof com.jarvis.memory.auth.UserAccount u && "ADMIN".equals(u.role()))send(session, event);
             return;
         }
         Map<String, Object> metadata = new LinkedHashMap<>(event.metadata());

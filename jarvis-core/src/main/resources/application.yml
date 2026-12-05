@@ -4,8 +4,14 @@ spring:
 
 server:
   port: 8080
+  forward-headers-strategy: none
 
 jarvis:
+  remote:
+    enabled: false
+    public-base-url: ""
+    trusted-proxies: ["127.0.0.1", "::1"]
+    allowed-origins: []
   execution:
     adaptive: true
     max-turns: 0 # Optional user cap; 0 means no total turn limit.

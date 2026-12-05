@@ -1,0 +1,21 @@
+{
+  "artifactInspection": "PASS",
+  "storage": "<isolated test directory>",
+  "log": "<local isolated startup.log>",
+  "checks": [
+    "Real production health endpoint and READY model warmup via loopback stub",
+    "Real isolated bootstrap/login/me, unauthorized requests and invalid password rejected",
+    "Authenticated Companion capabilities/state, documented API 1.11.0 and LIVE transport",
+    "Real Companion WebSocket rejects anonymous upgrade and accepts bearer authentication",
+    "Trusted proxy header simulation: remote mode disabled rejects ingress",
+    "Origin rejection, URL bearer rejection, single-use browser ticket over real socket",
+    "Second real SQLite account cannot read another conversation, administer accounts or inference",
+    "Real multipart image/text upload and cross-user workspace rejection; no Vision inference claimed",
+    "Logout invalidates REST and subsequent WebSocket authentication",
+    "Web UI is served by packaged production Core",
+    "Real process restart preserves own conversation, valid sessions and logout revocation"
+  ],
+  "existingInvalidLoginStatus": 401,
+  "inference": "SIMULATED loopback Ollama; no real model/GPU or public TLS tested",
+  "result": "PASS"
+}

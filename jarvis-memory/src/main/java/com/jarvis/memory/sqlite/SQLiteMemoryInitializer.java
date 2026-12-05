@@ -179,6 +179,7 @@ public class SQLiteMemoryInitializer implements InitializingBean {
     }
 
     private void createAuthTables(Statement statement) throws SQLException {
+        statement.executeUpdate("CREATE TABLE IF NOT EXISTS user_permissions (user_id TEXT NOT NULL, permission TEXT NOT NULL, PRIMARY KEY(user_id, permission))");
         statement.executeUpdate("""
                 CREATE TABLE IF NOT EXISTS users (
                     id TEXT PRIMARY KEY,

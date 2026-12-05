@@ -1,0 +1,11 @@
+# Copy outside Git, set your HTTPS origin, then validate. Default remains disabled.
+server.forward-headers-strategy=none
+jarvis.remote.enabled=false
+jarvis.remote.public-base-url=https://jarvis.example.invalid
+jarvis.remote.trusted-proxies=127.0.0.1,::1
+jarvis.remote.allowed-origins=
+spring.servlet.multipart.max-file-size=2MB
+spring.servlet.multipart.max-request-size=20MB
+server.max-http-request-header-size=16KB
+management.endpoints.web.exposure.include=health
+management.endpoint.health.show-details=never

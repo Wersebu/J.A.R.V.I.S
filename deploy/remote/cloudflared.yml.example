@@ -1,0 +1,8 @@
+# Replace placeholders locally. Credentials are secret and stay outside Git.
+# cloudflared -> dedicated local Nginx ingress -> Core. See REMOTE_ACCESS.md.
+tunnel: REPLACE_WITH_TUNNEL_UUID
+credentials-file: /etc/cloudflared/REPLACE_WITH_TUNNEL_UUID.json
+ingress:
+  - hostname: jarvis.example.invalid
+    service: http://127.0.0.1:8088
+  - service: http_status:404

@@ -17,6 +17,7 @@ import java.util.Optional;
  */
 @Service
 public class DefaultToolManager implements ToolManager {
+    @Autowired(required=false) private com.jarvis.common.auth.UserAccessPolicy userAccessPolicy;
     @Autowired(required=false)
     private com.jarvis.common.companion.ActivityTracker activityTracker;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
@@ -113,6 +114,7 @@ public class DefaultToolManager implements ToolManager {
         if (request == null || request.toolName() == null || request.toolName().isBlank()) {
             throw new ToolException("Tool name is required");
         }
+        if(userAccessPolicy!=null)ToolAccessGate.require(userAccessPolicy,request);
         if(!com.jarvis.common.companion.ExecutionCapabilities.permits(request.toolName(),request.operation())||!com.jarvis.common.companion.AgentScope.permits(request.toolName(),request.operation()))throw new ToolException("Capability is outside this agent's assigned scope");
         String companionTask=com.jarvis.common.companion.TaskExecutionContext.current();
         String companionOwner=companionTask==null?null:com.jarvis.common.auth.CurrentUserContext.requireAuthenticatedUserId();

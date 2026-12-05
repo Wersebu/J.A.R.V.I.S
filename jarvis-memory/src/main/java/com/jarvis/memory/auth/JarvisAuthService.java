@@ -16,8 +16,42 @@ public class JarvisAuthService {
 
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Duration SESSION_TTL = Duration.ofDays(14);
+    private static final String DUMMY_HASH=PasswordHasher.hash("unusable-"+java.util.UUID.randomUUID());
+    private static final org.slf4j.Logger SECURITY=org.slf4j.LoggerFactory.getLogger("jarvis.security");
 
     private final JarvisAuthRepository repository;
+    @org.springframework.beans.factory.annotation.Value("${jarvis.security.test-instance:false}") private boolean testInstance;
+
+    public UserAccount createTester(UserAccount admin,String email,String password,String name){
+        requireAdmin(admin);
+        if(!testInstance)throw new IllegalArgumentException("AI testers require an isolated test instance");
+        validateCredentials(email,password);
+        return repository.createUser(email,PasswordHasher.hash(password),name,"AI_TESTER",Instant.now());
+    }
+
+    public java.util.List<java.util.Map<String,Object>> accounts(UserAccount admin) { requireAdmin(admin); return repository.accounts(); }
+    public java.util.Set<String> permissions(String id) { return repository.permissions(id); }
+    public synchronized UserAccount manage(UserAccount admin, String id, String role, boolean active, java.util.Set<String> grants) {
+        requireAdmin(admin);
+        if (!java.util.Set.of("ADMIN","USER","AI_TESTER").contains(role)) throw new IllegalArgumentException("Invalid role");
+        if("AI_TESTER".equals(role)&&!testInstance)throw new IllegalArgumentException("AI testers require an isolated test instance");
+        if (admin.id().equals(id)) throw new IllegalArgumentException("Use another administrator to change your own access");
+        repository.findUserById(id).orElseThrow(() -> new IllegalArgumentException("Unknown account"));
+        if(grants==null || grants.size()>128 || grants.stream().anyMatch(g->!g.matches("!?[a-zA-Z0-9_.:-]{1,120}"))) throw new IllegalArgumentException("Invalid grants");
+        repository.savePermissions(id,grants);
+        repository.updateAccount(id,role,active,Instant.now());
+        repository.revokeSessions(id);
+        SECURITY.info("security.account.updated actor={} target={}",admin.id(),id);
+        return repository.findUserById(id).orElseThrow();
+    }
+    public void revokeAll(UserAccount admin,String id) { requireAdmin(admin); repository.revokeSessions(id); }
+    public void resetPassword(UserAccount admin,String id,String password) {
+        requireAdmin(admin);validateCredentials("reset@example.invalid",password);
+        repository.resetPassword(id,PasswordHasher.hash(password),Instant.now());repository.revokeSessions(id);
+    }
+    private void requireAdmin(UserAccount admin) {
+        if(admin==null || repository.findUserById(admin.id()).filter(u->u.active()&&"ADMIN".equals(u.role())).isEmpty())throw new SecurityException("Administrator required");
+    }
 
     public JarvisAuthService(JarvisAuthRepository repository) {
         this.repository = repository;
@@ -27,7 +61,7 @@ public class JarvisAuthService {
         return !repository.hasUsers();
     }
 
-    public AuthenticatedSession bootstrap(String email, String password, String displayName) {
+    public synchronized AuthenticatedSession bootstrap(String email, String password, String displayName) {
         if (repository.hasUsers()) {
             throw new IllegalStateException("Bootstrap is already complete.");
         }
@@ -60,14 +94,18 @@ public class JarvisAuthService {
     }
 
     public AuthenticatedSession login(String email, String password) {
-        UserAccount user = repository.findUserByEmail(email)
-                .orElseThrow(() -> new IllegalArgumentException("Invalid email or password."));
+        if(email==null||email.length()>320||password==null||password.length()>1024)throw new IllegalArgumentException("Invalid email or password.");
+        UserAccount user = repository.findUserByEmail(email).orElse(null);
+        if(user==null){PasswordHasher.matches(password,DUMMY_HASH);SECURITY.warn("security.login.failed");throw new IllegalArgumentException("Invalid email or password.");}
+        if("AI_TESTER".equals(user.role())&&!testInstance)throw new IllegalArgumentException("Invalid email or password.");
         String hash = repository.passwordHash(user.id())
                 .orElseThrow(() -> new IllegalArgumentException("Invalid email or password."));
         if (!PasswordHasher.matches(password, hash)) {
+            SECURITY.warn("security.login.failed");
             throw new IllegalArgumentException("Invalid email or password.");
         }
         repository.updateLastLogin(user.id(), Instant.now());
+        SECURITY.info("security.login.success user={}",user.id());
         return issueSession(user);
     }
 
@@ -76,8 +114,11 @@ public class JarvisAuthService {
         if (token.isBlank()) {
             return Optional.empty();
         }
-        return repository.findUserBySessionTokenHash(tokenHash(token), Instant.now());
+        return authenticateSessionHash(tokenHash(token));
     }
+
+    public Optional<UserAccount> authenticateSessionHash(String hash) { return repository.findUserBySessionTokenHash(hash,Instant.now()).filter(u->testInstance||!"AI_TESTER".equals(u.role())); }
+    public String bearerHash(String header) { String token=bearer(header);return token.isBlank()?"":tokenHash(token); }
 
     public void logout(String header) {
         String token = bearer(header);
@@ -113,10 +154,10 @@ public class JarvisAuthService {
     }
 
     private void validateCredentials(String email, String password) {
-        if (email == null || !email.contains("@")) {
+        if (email == null || email.length()>320 || !email.contains("@")) {
             throw new IllegalArgumentException("Valid email is required.");
         }
-        if (password == null || password.length() < 8) {
+        if (password == null || password.length() < 8 || password.length()>1024) {
             throw new IllegalArgumentException("Password must contain at least 8 characters.");
         }
     }

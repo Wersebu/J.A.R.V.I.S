@@ -18,6 +18,8 @@ import java.util.Optional;
 public class JarvisWebSocketAuthInterceptor implements HandshakeInterceptor {
 
     private final JarvisAuthService authService;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private WebSocketTickets tickets;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.jarvis.common.auth.UserAccessPolicy access;
 
     public JarvisWebSocketAuthInterceptor(JarvisAuthService authService) {
         this.authService = authService;
@@ -30,15 +32,20 @@ public class JarvisWebSocketAuthInterceptor implements HandshakeInterceptor {
             response.setStatusCode(HttpStatus.UNAUTHORIZED);
             return false;
         }
-        Optional<UserAccount> user = authService.authenticateBearer(request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION));
+        String hash=authService.bearerHash(request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION));
+        Optional<UserAccount> user = authService.authenticateSessionHash(hash);
         if (user.isEmpty()) {
-            String token = UriComponentsBuilder.fromUri(request.getURI()).build().getQueryParams().getFirst("access_token");
-            user = authService.authenticateBearer(token == null ? "" : "Bearer " + token);
+            String token = UriComponentsBuilder.fromUri(request.getURI()).build().getQueryParams().getFirst("ticket");
+            var ticket=tickets==null?Optional.<WebSocketTickets.Ticket>empty():tickets.consume(token,request.getURI().getPath());
+            hash=ticket.map(WebSocketTickets.Ticket::sessionHash).orElse("");
+            user = authService.authenticateSessionHash(hash);
         }
         if (user.isEmpty()) {
             response.setStatusCode(HttpStatus.UNAUTHORIZED);
             return false;
         }
+        if(access!=null&&!access.permits(user.get().id(),"chat")){response.setStatusCode(HttpStatus.FORBIDDEN);return false;}
+        attributes.put("jarvis.sessionHash",hash);
         attributes.put("jarvis.userId", user.get().id());
         attributes.put("jarvis.user", user.get());
         return true;

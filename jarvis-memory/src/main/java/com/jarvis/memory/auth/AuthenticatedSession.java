@@ -8,4 +8,5 @@ public record AuthenticatedSession(
         UserAccount user,
         Instant expiresAt
 ) {
+    @Override public String toString(){return "AuthenticatedSession[redacted]";}
 }
