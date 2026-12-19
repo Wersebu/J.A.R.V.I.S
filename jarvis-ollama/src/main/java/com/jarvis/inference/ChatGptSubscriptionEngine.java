@@ -35,6 +35,7 @@ public class ChatGptSubscriptionEngine implements AIProvider {
     private static final Logger LOG = LoggerFactory.getLogger(ChatGptSubscriptionEngine.class);
     private static final String PROVIDER_ID = "chatgpt-subscription";
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(300);
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
 
     private final InferenceEngineManager manager;
     private final EngineAccessGate gate;
@@ -306,8 +307,7 @@ public class ChatGptSubscriptionEngine implements AIProvider {
         var calls = new ArrayList<ModelToolCall>();
         for (var acc : accumulators.values()) {
             try {
-                var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-                var args = mapper.readValue(acc.arguments.toString(),
+                var args = JSON.readValue(acc.arguments.toString(),
                         new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
                 calls.add(new ModelToolCall(acc.id, acc.name, args));
             } catch (Exception e) {
@@ -319,8 +319,7 @@ public class ChatGptSubscriptionEngine implements AIProvider {
 
     private static String serializeArguments(Map<String, Object> arguments) {
         try {
-            return new com.fasterxml.jackson.databind.ObjectMapper()
-                    .writeValueAsString(arguments);
+            return JSON.writeValueAsString(arguments);
         } catch (Exception e) {
             return "{}";
         }

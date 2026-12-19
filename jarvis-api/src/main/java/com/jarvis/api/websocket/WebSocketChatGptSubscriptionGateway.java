@@ -110,7 +110,8 @@ public class WebSocketChatGptSubscriptionGateway implements ChatGptSubscriptionB
                                            Duration timeout) {
         requireConnected();
 
-        var request = new StreamingRequest(requestId, sink);
+        String owner = CurrentUserContext.currentUserId().orElse(CurrentUserContext.LOCAL_USER_ID);
+        var request = new StreamingRequest(requestId, owner, sink);
         activeRequests.put(requestId, request);
 
         try {
@@ -180,6 +181,14 @@ public class WebSocketChatGptSubscriptionGateway implements ChatGptSubscriptionB
         if (request == null) {
             LOG.debug("[CHATGPT_BRIDGE] stale inference event requestId={}", requestId);
             return;
+        }
+        if (session != null) {
+            String sender = sessionOwner(session);
+            if (!request.owner.equals(sender)) {
+                LOG.warn("[CHATGPT_BRIDGE] rejected inference event from wrong user requestId={} expected={} sender={}",
+                        requestId, request.owner, sender);
+                return;
+            }
         }
 
         String eventType = root.path("eventType").asText("");
@@ -271,13 +280,30 @@ public class WebSocketChatGptSubscriptionGateway implements ChatGptSubscriptionB
         }
     }
 
-    /** Fail all pending requests for this user when the bridge disconnects. */
+    /** Fail pending requests belonging to the disconnecting user. */
+    public void handleDisconnect(String owner) {
+        var error = new AIProviderException("CHATGPT_BRIDGE_DISCONNECTED");
+        activeRequests.values().stream()
+                .filter(request -> request.owner.equals(owner))
+                .forEach(request -> {
+                    request.error = error;
+                    request.completionLatch.countDown();
+                });
+    }
+
+    /** Fail all pending requests (legacy no-arg for backward compat during tests). */
     public void handleDisconnect() {
         var error = new AIProviderException("CHATGPT_BRIDGE_DISCONNECTED");
         activeRequests.values().forEach(request -> {
             request.error = error;
             request.completionLatch.countDown();
         });
+    }
+
+    private static String sessionOwner(WebSocketSession session) {
+        Object owner = session.getAttributes().get("jarvis.userId");
+        return owner == null || String.valueOf(owner).isBlank()
+                ? CurrentUserContext.LOCAL_USER_ID : String.valueOf(owner);
     }
 
     private final Map<String, CompletableFuture<JsonNode>> pendingResponses =
@@ -327,6 +353,7 @@ public class WebSocketChatGptSubscriptionGateway implements ChatGptSubscriptionB
 
     private static final class StreamingRequest {
         final String requestId;
+        final String owner;
         final Consumer<ChatGptStreamEvent> sink;
         final CountDownLatch completionLatch = new CountDownLatch(1);
         final StringBuilder content = new StringBuilder();
@@ -338,8 +365,9 @@ public class WebSocketChatGptSubscriptionGateway implements ChatGptSubscriptionB
         volatile long totalDurationMs;
         volatile AIProviderException error;
 
-        StreamingRequest(String requestId, Consumer<ChatGptStreamEvent> sink) {
+        StreamingRequest(String requestId, String owner, Consumer<ChatGptStreamEvent> sink) {
             this.requestId = requestId;
+            this.owner = owner;
             this.sink = sink;
         }
     }

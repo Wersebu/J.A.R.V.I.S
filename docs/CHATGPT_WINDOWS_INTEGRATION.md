@@ -193,6 +193,27 @@ Streaming events sent as the Responses API SSE events arrive:
 }
 ```
 
+## Responses API SSE → Protocol Event Mapping
+
+The Windows client must map Responses API SSE events to `CHATGPT_INFERENCE_EVENT` messages:
+
+| Responses API SSE event | Protocol `eventType` | Notes |
+|-------------------------|---------------------|-------|
+| (first SSE received) | `first_token` | Measure TTFT here |
+| `response.output_text.delta` | `content_delta` | `delta` field → `text` |
+| `response.function_call_arguments.delta` | `tool_arguments_delta` | `delta` → `text`, `item_id` → `callId`, `name` → `name` |
+| `response.output_item.done` (function_call) | `tool_call_complete` | `item.call_id` → `callId`, `item.name` → `name` |
+| `response.completed` | `completed` | Only success signal |
+| `response.failed` | `failed` | `error` field → `error` |
+| `response.incomplete` | `stream_interrupted` | Partial response |
+| SSE connection dropped | `stream_interrupted` | No `response.completed` received |
+
+**Important:** `response.completed` is the ONLY event that signals success. If the stream ends without it (network error, timeout), send `stream_interrupted`.
+
+## Image Input Format
+
+Core sends image data in `input_image` items with field `image_url` containing a data URI (`data:image/png;base64,...`). The Windows client should validate this matches the current Responses API schema before forwarding — the field name or structure may differ between API versions.
+
 ## Token Estimation
 
 The Responses API does not reliably return token usage for subscription inference. Windows should:
@@ -240,6 +261,20 @@ The model must be on the user's available model list (fetched through the bridge
 
 Preferred model for conversation: `gpt-6-luna` (if available). Do not hardcode — query models dynamically.
 
+## Security Model
+
+### Per-user session isolation
+
+Every inference request tracks the user identity (`jarvis.userId`) of the calling thread. Incoming `CHATGPT_INFERENCE_EVENT` frames are accepted only when the sending WebSocket session belongs to the same user who originated the request. Cross-user event injection is rejected with a warning log.
+
+### Disconnect scope
+
+When a Windows bridge disconnects, only that user's in-flight requests are failed — other users' active requests are not affected.
+
+### Token separation
+
+OAuth tokens are stored exclusively on the Windows device (DPAPI-encrypted). Core never receives, stores, caches, or logs any token material. The WebSocket carries only inference payloads and streaming events.
+
 ## Conversation and Task Integration
 
 The ChatGPT subscription engine integrates with all existing Core modes:
@@ -253,12 +288,13 @@ The ChatGPT subscription engine integrates with all existing Core modes:
 1. `stream: true` and `store: false` are mandatory
 2. No `system` role messages — use `instructions` or `developer` messages
 3. No `previous_response_id` over HTTP — full history sent each time
-4. Unsupported: `temperature`, `top_p`, `max_output_tokens`, `max_tool_calls`
-5. Unsupported tools: image generation, file search, Code Interpreter, computer use
+4. Unsupported parameters: `temperature`, `top_p`, `max_output_tokens`, `max_tool_calls`
+5. **Tool calling:** only `function` tools are supported. Unsupported: image generation, file search, Code Interpreter, computer use, web search, MCP
 6. `response.completed` is the only success signal — no `completed` = failure
-7. Long responses may end with `stream_interrupted` — handle as partial failure
+7. Long responses may end with `stream_interrupted` (`response.incomplete`) — handle as partial failure
 8. Token usage is estimated, not official billing data
 9. License: "Sign-in with ChatGPT DevKit Noncommercial License v1.0"
+10. The SDK may limit concurrent requests per user and impose rate limits separate from API key billing
 
 ## Checklist for Windows Client Implementation
 

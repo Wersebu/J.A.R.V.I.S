@@ -284,7 +284,7 @@ public class JarvisWebSocketHandler extends TextWebSocketHandler {
         chatRuns.detach(session);
         if (windowsMcpBridgeGateway.detach(session)) {
             mcpServerManager.handleWindowsBridgeDisconnected();
-            if (chatGptBridge != null) chatGptBridge.handleDisconnect();
+            if (chatGptBridge != null) chatGptBridge.handleDisconnect(userId(session));
             send(session, new WebSocketStatus("MCP_STATUS_CHANGED", "Windows MCP bridge disconnected"));
         }
         closeSubscription(session, LOG_SUBSCRIPTION_ATTRIBUTE);
@@ -302,7 +302,7 @@ public class JarvisWebSocketHandler extends TextWebSocketHandler {
         chatRuns.detach(session);
         if (windowsMcpBridgeGateway.detach(session)) {
             mcpServerManager.handleWindowsBridgeDisconnected();
-            if (chatGptBridge != null) chatGptBridge.handleDisconnect();
+            if (chatGptBridge != null) chatGptBridge.handleDisconnect(userId(session));
             send(session, new WebSocketStatus("MCP_STATUS_CHANGED", "Windows MCP bridge disconnected"));
         }
         closeSubscription(session, LOG_SUBSCRIPTION_ATTRIBUTE);
