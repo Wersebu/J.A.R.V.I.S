@@ -39,6 +39,8 @@ public class JarvisWebSocketHandler extends TextWebSocketHandler {
     private final WebSocketWindowsMcpBridgeGateway windowsMcpBridgeGateway;
     private final McpServerManager mcpServerManager;
     private final ChatRunRegistry chatRuns;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private WebSocketChatGptSubscriptionGateway chatGptBridge;
     /**
      * Jakarta/Spring WebSocket containers deliver one session's incoming frames strictly
      * sequentially - the container will not invoke {@link #handleTextMessage} again for this
@@ -145,6 +147,9 @@ public class JarvisWebSocketHandler extends TextWebSocketHandler {
                     message.getPayload().getBytes(StandardCharsets.UTF_8).length);
         }
         if (handleBridgeMessage(session, root, messageType)) {
+            return;
+        }
+        if (handleChatGptBridgeMessage(session, root, messageType)) {
             return;
         }
         if ("CHAT_RESUME".equals(messageType)) {
@@ -279,6 +284,7 @@ public class JarvisWebSocketHandler extends TextWebSocketHandler {
         chatRuns.detach(session);
         if (windowsMcpBridgeGateway.detach(session)) {
             mcpServerManager.handleWindowsBridgeDisconnected();
+            if (chatGptBridge != null) chatGptBridge.handleDisconnect();
             send(session, new WebSocketStatus("MCP_STATUS_CHANGED", "Windows MCP bridge disconnected"));
         }
         closeSubscription(session, LOG_SUBSCRIPTION_ATTRIBUTE);
@@ -296,6 +302,7 @@ public class JarvisWebSocketHandler extends TextWebSocketHandler {
         chatRuns.detach(session);
         if (windowsMcpBridgeGateway.detach(session)) {
             mcpServerManager.handleWindowsBridgeDisconnected();
+            if (chatGptBridge != null) chatGptBridge.handleDisconnect();
             send(session, new WebSocketStatus("MCP_STATUS_CHANGED", "Windows MCP bridge disconnected"));
         }
         closeSubscription(session, LOG_SUBSCRIPTION_ATTRIBUTE);
@@ -313,6 +320,20 @@ public class JarvisWebSocketHandler extends TextWebSocketHandler {
         }
         if ("MCP_BRIDGE_RESPONSE".equals(messageType)) {
             windowsMcpBridgeGateway.handleResponse(session, root);
+            return true;
+        }
+        return false;
+    }
+
+    private boolean handleChatGptBridgeMessage(WebSocketSession session, JsonNode root, String messageType) {
+        if (chatGptBridge == null) return false;
+        if ("CHATGPT_INFERENCE_EVENT".equals(messageType)) {
+            chatGptBridge.handleInferenceEvent(session, root);
+            return true;
+        }
+        if ("CHATGPT_LIST_MODELS_RESPONSE".equals(messageType)
+                || "CHATGPT_SESSION_STATUS_RESPONSE".equals(messageType)) {
+            chatGptBridge.handleResponse(root);
             return true;
         }
         return false;

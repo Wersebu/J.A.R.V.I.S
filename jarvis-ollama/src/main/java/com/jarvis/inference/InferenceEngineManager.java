@@ -23,6 +23,7 @@ public class InferenceEngineManager implements InferenceControl {
  private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
  private volatile Selection selected;
  @org.springframework.beans.factory.annotation.Autowired(required=false) private InferenceCredentialStore credentials;
+ @org.springframework.beans.factory.annotation.Autowired(required=false) private com.jarvis.common.ai.ChatGptSubscriptionBridgeGateway chatGptBridge;
  public String openAiKey(){String key=credentials==null?"":credentials.openAiKey();if(key==null||key.isBlank())throw new AIProviderException("OPENAI_API_KEY_REQUIRED: wprowadź klucz OpenAI API");return key;}
  private JsonNode openAiModels(String key){
   try{
@@ -85,7 +86,7 @@ public class InferenceEngineManager implements InferenceControl {
   if(s.engine().equals("llamacpp")&&status.equals("READY")&&!process.alive())runtime="ERROR";
   var result=new LinkedHashMap<String,Object>();
   result.put("contractVersion","1.9.0");result.put("selection",s);result.put("status",runtime);result.put("error",error);result.put("metrics",lastMetrics);
-  result.put("engines",List.of(Map.of("id","ollama","installationStatus","EXTERNAL","processOwnership","EXTERNAL"),Map.of("id","llamacpp","installationStatus",process.installed()?"INSTALLED":"NOT_INSTALLED","processOwnership","CORE_CHILD","running",process.alive()),Map.of("id","openai","installationStatus","EXTERNAL","processOwnership","REMOTE_API")));
+  result.put("engines",List.of(Map.of("id","ollama","installationStatus","EXTERNAL","processOwnership","EXTERNAL"),Map.of("id","llamacpp","installationStatus",process.installed()?"INSTALLED":"NOT_INSTALLED","processOwnership","CORE_CHILD","running",process.alive()),Map.of("id","openai","installationStatus","EXTERNAL","processOwnership","REMOTE_API"),Map.of("id","chatgpt-subscription","installationStatus","EXTERNAL","processOwnership","WINDOWS_BRIDGE","bridgeConnected",chatGptBridge!=null&&chatGptBridge.isAvailable())));
   result.put("resources",resources());result.put("parameterSchema",parameterSchema());result.put("revision",revision.get());result.put("operationId",lastOperationId);
   if(s.engine().equals("llamacpp"))result.put("runtimeLimits",Map.of("contextTokensPerSlot",contextPerRequest(s),"parallelSlots",s.parameters().getOrDefault("parallelSlots",1),"configuredTotalContextTokens",s.parameters().getOrDefault("contextSize",4096),"source",observedContextPerSlot>0?"BACKEND_PROPS":"CONFIGURED_FALLBACK"));
   return Collections.unmodifiableMap(result);
@@ -97,6 +98,10 @@ public class InferenceEngineManager implements InferenceControl {
     if((id.startsWith("gpt-")||id.matches("o[134].*"))&&!id.matches(".*(audio|realtime|transcribe|tts|image|search|instruct|codex).*") )
      result.add(Map.of("id",id,"engine","openai","sizeBytes",0,"declaredCapabilities",List.of("TEXT","STREAMING","TOOLS","VISION","STRUCTURED_OUTPUT"),"verifiedCapabilities",List.of()));
    }result.sort(Comparator.comparing(row->row.get("id").toString()));return result;
+  }
+  if(engine.equals("chatgpt-subscription")){
+   if(chatGptBridge==null||!chatGptBridge.isAvailable())throw new AIProviderException("CHATGPT_BRIDGE_UNAVAILABLE: Windows client is not connected");
+   return chatGptBridge.listModels(Duration.ofSeconds(30)).stream().map(m->Map.<String,Object>of("id",m.id(),"engine","chatgpt-subscription","displayName",m.displayName(),"sizeBytes",0,"declaredCapabilities",m.capabilities().isEmpty()?List.of("TEXT","STREAMING","TOOLS","VISION"):m.capabilities(),"verifiedCapabilities",List.of())).toList();
   }
   if(engine.equals("ollama"))return ollama.catalog().models().stream().map(m->Map.<String,Object>of("id",m.name(),"engine","ollama","sizeBytes",m.sizeBytes(),"declaredCapabilities",m.capabilities(),"verifiedCapabilities",List.of())).toList();
   if(!engine.equals("llamacpp"))throw new AIProviderException("UNKNOWN_ENGINE");
@@ -129,6 +134,10 @@ public class InferenceEngineManager implements InferenceControl {
  private Map<String,Object> validate(String engine,Map<String,Object> input){
   Map<String,Object> p=new LinkedHashMap<>(input==null?Map.of():input);
   if(engine.equals("ollama")){if(!p.isEmpty())throw new AIProviderException("UNSUPPORTED_PARAMETERS: configure Ollama through existing profile settings");return p;}
+  if(engine.equals("chatgpt-subscription")){
+   if(!Set.of("preferredModel").containsAll(p.keySet()))throw new AIProviderException("UNSUPPORTED_PARAMETERS: chatgpt-subscription accepts no engine parameters; model is selected via the bridge");
+   p.put("declaredCapabilities",List.of("TEXT","STREAMING","TOOLS","VISION"));return p;
+  }
   if(engine.equals("openai")){
    if(!Set.of("contextSize","maxOutputTokens").containsAll(p.keySet()))throw new AIProviderException("UNSUPPORTED_PARAMETERS");
    bounded(p,"contextSize",4096,131072,65536);bounded(p,"maxOutputTokens",1024,32768,8192);
@@ -166,7 +175,7 @@ public class InferenceEngineManager implements InferenceControl {
   try{return switchInternal(engine,model,input);}finally{switchLock.unlock();}
  }
  private Map<String,Object> switchInternal(String engine,String model,Map<String,Object> input){
-  if(engine==null||!Set.of("ollama","llamacpp","openai").contains(engine))throw new AIProviderException("UNKNOWN_ENGINE");
+  if(engine==null||!Set.of("ollama","llamacpp","openai","chatgpt-subscription").contains(engine))throw new AIProviderException("UNKNOWN_ENGINE");
   if(model==null||model.isBlank())throw new AIProviderException("MODEL_REQUIRED");
   Map<String,Object> supplied=input;
   String newApiKey="";
@@ -177,6 +186,11 @@ public class InferenceEngineManager implements InferenceControl {
    if(candidate.length()>1024||!candidate.matches("[A-Za-z0-9_\\-]+"))throw new AIProviderException("INVALID_API_KEY");
    boolean found=false;for(var item:openAiModels(candidate).path("data"))if(model.equals(item.path("id").asText()))found=true;
    if(!found)throw new AIProviderException("OPENAI_MODEL_NOT_AVAILABLE");
+  }
+  if(engine.equals("chatgpt-subscription")){
+   if(chatGptBridge==null||!chatGptBridge.isAvailable())throw new AIProviderException("CHATGPT_BRIDGE_UNAVAILABLE: Windows client must be connected and authenticated");
+   boolean found=chatGptBridge.listModels(Duration.ofSeconds(30)).stream().anyMatch(m->model.equals(m.id()));
+   if(!found)throw new AIProviderException("CHATGPT_MODEL_NOT_AVAILABLE: "+model);
   }
   if(engine.equals("llamacpp")){
    var saved=savedParameters.get(modelKey(engine,model));
@@ -196,6 +210,7 @@ public class InferenceEngineManager implements InferenceControl {
      if(previous.engine().equals("ollama"))unloadOllama();checkResources(p);status="LOADING_MODEL";publish(owner,operation);
      process.start(modelPath,model,p);process.awaitReady(Duration.ofSeconds(((Number)p.get("timeoutSeconds")).intValue()));verifyModels(model);observeLimits(p);
     }else if(engine.equals("ollama")){observedContextPerSlot=0;unloadOllama();warmOllama(model);}
+    else if(engine.equals("chatgpt-subscription")){observedContextPerSlot=0;}
     else {observedContextPerSlot=0;}
     Selection next=new Selection(UUID.randomUUID().toString(),engine,model,p);
     persist(next);
@@ -251,7 +266,7 @@ public class InferenceEngineManager implements InferenceControl {
   schema.put("declaredCapabilities",Map.of("type","array","items",Map.of("enum",List.of("VISION","TOOLS","STRUCTURED_OUTPUT","REASONING"))));
   return Map.of("llamacpp",schema,"ollama",Map.of("parameters",List.of(),"settingsSource","EXISTING_INFERENCE_PROFILES"));
  }
- public String residency(){var s=selection();if(s.engine().equals("openai"))return "REMOTE_API";if(s.engine().equals("llamacpp"))return process.alive()&&process.healthy()?"LOADED":"NOT_LOADED";try{for(var row:ollama("/api/ps",null).path("models"))if(row.path("name").asText().equals(s.model()))return "LOADED";return "NOT_LOADED";}catch(Exception e){return "UNKNOWN";}}
+ public String residency(){var s=selection();if(s.engine().equals("openai"))return "REMOTE_API";if(s.engine().equals("chatgpt-subscription"))return chatGptBridge!=null&&chatGptBridge.isAvailable()?"REMOTE_API":"NOT_LOADED";if(s.engine().equals("llamacpp"))return process.alive()&&process.healthy()?"LOADED":"NOT_LOADED";try{for(var row:ollama("/api/ps",null).path("models"))if(row.path("name").asText().equals(s.model()))return "LOADED";return "NOT_LOADED";}catch(Exception e){return "UNKNOWN";}}
  public List<String> logs(){return process.logs();}
  private void checkResources(Map<String,Object> p){var memory=resources().get("ramAvailableBytes");if(memory instanceof Long bytes&&bytes<8L*1024*1024*1024)throw new AIProviderException("INSUFFICIENT_RAM: 8 GiB reserve required");if(((Number)p.get("gpuLayers")).intValue()==0)return;var sample=resources();Object free=sample.get("gpuFreeMiB");int budget=((Number)p.get("gpuBudgetMiB")).intValue();
   // /api/ps can become empty just before the driver releases the allocation.
